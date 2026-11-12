@@ -1,0 +1,21 @@
+[project]
+name = "mcp-gateway"
+version = "2.0.0"
+description = "Authenticatiegateway om MCP-servers (Autotask, IT Glue, Datto RMM) in Microsoft Copilot te gebruiken, met beheerportaal per medewerker."
+requires-python = ">=3.12"
+readme = "README.md"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 130
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "S"]
+ignore = ["S101", "S105", "S106", "S608", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]

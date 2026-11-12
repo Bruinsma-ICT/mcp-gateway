@@ -1,0 +1,100 @@
+name: Uitrol
+
+# main      -> image bouwen, uitrollen naar STAGING
+# tag v*    -> dezelfde image (van die commit) uitrollen naar PRODUCTIE (na goedkeuring)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Image
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      repository: ${{ steps.meta.outputs.repository }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Naam en tag bepalen
+        id: meta
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${GITHUB_REPOSITORY#*/}"
+          echo "repository=${repo,,}" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Bouwen en pushen (main)
+        if: github.ref_type == 'branch'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.repository }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.repository }}:staging
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Release-tag toevoegen aan bestaande image (tag)
+        if: github.ref_type == 'tag'
+        env:
+          REPO: ${{ steps.meta.outputs.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if ! docker buildx imagetools inspect "$REPO:$TAG" > /dev/null 2>&1; then
+            echo "::error::Image $REPO:$TAG bestaat niet. Tag alleen commits die al via main naar staging zijn gegaan."
+            exit 1
+          fi
+          docker buildx imagetools create -t "$REPO:${GITHUB_REF_NAME}" -t "$REPO:production" "$REPO:$TAG"
+
+  staging:
+    name: Staging
+    if: github.ref_type == 'branch'
+    needs: image
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: staging
+      repository: ${{ needs.image.outputs.repository }}
+      tag: ${{ needs.image.outputs.tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
+
+  production:
+    name: Productie
+    if: github.ref_type == 'tag'
+    needs: image
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: production
+      repository: ${{ needs.image.outputs.repository }}
+      tag: ${{ needs.image.outputs.tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write

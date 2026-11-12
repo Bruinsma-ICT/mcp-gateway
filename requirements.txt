@@ -1,0 +1,10 @@
+starlette==1.7.0
+uvicorn[standard]==0.54.0
+httpx==0.28.1
+PyJWT[crypto]==2.15.0
+cryptography==50.0.1
+PyYAML==6.0.3
+Jinja2==3.1.6
+itsdangerous==2.2.0
+python-multipart==0.0.32
+tzdata

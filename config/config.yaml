@@ -1,0 +1,87 @@
+# Configuratie MCP-gateway (zelfde bestand voor staging en productie).
+# ${VAR} wordt vervangen door een omgevingsvariabele; die zet infra/main.bicep per omgeving.
+# Geheimen staan NOOIT in dit bestand maar in Azure Key Vault.
+
+public_base_url: ${PUBLIC_BASE_URL}       # extern adres per omgeving, zonder / aan het eind
+
+entra:
+  tenant_id: ${ENTRA_TENANT_ID}
+  client_id: ${ENTRA_CLIENT_ID}            # app-registratie "MCP Gateway"
+  client_secret: ${ENTRA_CLIENT_SECRET}
+  required_scope: mcp.access               # scope uit "Expose an API"
+  admin_role: Gateway.Admin                # app-rol voor het beheerportaal
+  # user_role: Gateway.User                # optioneel: alleen medewerkers met deze rol mogen Copilot-verzoeken doen
+
+storage:
+  sqlite_path: ${SQLITE_PATH:-/data/gateway.db}   # persistent volume (Azure Files)
+  encryption_key: ${TOKEN_ENCRYPTION_KEY}  # python -m mcpgw.cli genkeys
+
+session_secret: ${SESSION_SECRET}
+
+# ---------------------------------------------------------------------------
+# Diensten. Copilot verbindt met  <public_base_url>/mcp/<naam>
+#
+# auth.type: credentials  -> beheerder koppelt per medewerker API-gegevens in /admin
+#   fields:  de velden die het portaal per medewerker toont
+#   headers: welke HTTP-headers de gateway meestuurt; {veld} wordt vervangen
+#            "Basic {basic:veld1:veld2}" maakt een Basic-auth-header
+#   query:   idem voor queryparameters (als de leverancier dat zo wil)
+#
+# LET OP: de headernamen hieronder zijn voorbeelden. Neem de exacte namen over
+# uit de connectorinstellingen in Claude (Instellingen -> Connectors -> de MCP).
+# ---------------------------------------------------------------------------
+services:
+  autotask:
+    display_name: Autotask
+    upstream_url: ${AUTOTASK_MCP_URL:-https://mcp19.autotask.net/mcp}
+    auth:
+      type: credentials
+      fields:
+        - name: username
+          label: API-gebruikersnaam
+          help: E-mailadres van de API-only resource in Autotask
+        - name: secret
+          label: Secret
+          secret: true
+        - name: integration_code
+          label: API Tracking Identifier (integratiecode)
+          secret: true
+      headers:
+        UserName: "{username}"                # VUL IN: exacte headernaam
+        Secret: "{secret}"                    # VUL IN
+        ApiIntegrationCode: "{integration_code}"  # VUL IN
+
+  itglue:
+    display_name: IT Glue
+    upstream_url: ${ITGLUE_MCP_URL}
+    auth:
+      type: credentials
+      fields:
+        - name: api_key
+          label: API-sleutel
+          secret: true
+      headers:
+        x-api-key: "{api_key}"               # VUL IN: exacte headernaam
+
+  datto-rmm:
+    display_name: Datto RMM
+    upstream_url: ${DATTO_RMM_MCP_URL}
+    auth:
+      type: credentials
+      fields:
+        - name: api_key
+          label: API-key
+        - name: api_secret
+          label: API-secret
+          secret: true
+      headers:
+        x-api-key: "{api_key}"               # VUL IN
+        x-api-secret: "{api_secret}"         # VUL IN
+
+  # Voorbeeld van een MCP die OAuth gebruikt: medewerkers koppelen dan zelf via een link in Copilot.
+  # andere-dienst:
+  #   display_name: Andere dienst
+  #   upstream_url: https://mcp.example.com/mcp
+  #   auth:
+  #     type: oauth
+  #     oauth: {}       # leeg = automatisch ontdekken + Dynamic Client Registration

@@ -1,0 +1,73 @@
+name: Uitrollen naar omgeving
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      repository:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    # GitHub Environment: hier staan de variabelen per omgeving en (voor productie) de verplichte goedkeuring
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.deploy.outputs.url }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inloggen bij Azure (OIDC, geen wachtwoorden)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Infrastructuur en app uitrollen
+        id: deploy
+        env:
+          IMAGE_REPOSITORY: ${{ inputs.repository }}
+          IMAGE_TAG: ${{ inputs.tag }}
+          GHCR_USERNAME: ${{ vars.GHCR_PULL_USERNAME }}
+          RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+          ENV_NAME: ${{ inputs.environment }}
+        run: |
+          az bicep install
+          url=$(az deployment group create \
+            --resource-group "$RG" \
+            --name "mcpgw-${IMAGE_TAG}-${GITHUB_RUN_ID}" \
+            --template-file infra/main.bicep \
+            --parameters "infra/${ENV_NAME}.bicepparam" \
+            --query properties.outputs.appUrl.value -o tsv)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Uitgerold: $url ($IMAGE_TAG)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rooktest
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+          EXPECTED: ${{ inputs.tag }}
+        run: |
+          for i in $(seq 1 30); do
+            body=$(curl -fsS "$URL/health" || true)
+            if echo "$body" | grep -q "\"version\":\"$EXPECTED\""; then
+              echo "OK: $body"; exit 0
+            fi
+            echo "Wachten op nieuwe revisie ($i/30)…"; sleep 10
+          done
+          echo "::error::$URL/health geeft niet versie $EXPECTED: $body"
+          exit 1

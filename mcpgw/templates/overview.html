@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Medewerkers</h1>
+<p class="sub">Koppel per medewerker de API-gebruiker die de gateway namens hem of haar bij de leverancier gebruikt.</p>
+
+<div class="card">
+  <form method="post" action="/admin/users" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div><label for="upn">Medewerker toevoegen</label>
+      <input type="email" id="upn" name="upn" placeholder="naam@bruinsmakantoor.nl" required></div>
+    <button class="primary" type="submit">Opzoeken in Entra ID</button>
+  </form>
+  <p class="help">Medewerkers die de Copilot-agent al eens gebruikt hebben, staan hieronder vanzelf.</p>
+</div>
+
+<div class="card">
+  <input type="text" id="filter" placeholder="Zoeken op naam of e-mail…" oninput="
+    const q=this.value.toLowerCase();
+    document.querySelectorAll('tbody tr').forEach(r=>r.hidden=!r.dataset.s.includes(q))">
+  <div class="table-wrap" style="margin-top:12px">
+  <table>
+    <thead><tr><th>Medewerker</th>{% for key, svc in services.items() %}<th>{{ svc.display_name }}</th>{% endfor %}<th>Laatst actief</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr data-s="{{ (r.name ~ ' ' ~ r.upn)|lower }}">
+        <td><a href="/admin/users/{{ r.oid }}">{{ r.name }}</a><div class="muted small">{{ r.upn }}</div></td>
+        {% for key in services %}
+        <td>{% if r.status[key] == 'ok' %}<span class="chip ok">Gekoppeld</span>
+            {% elif r.status[key] == 'oauth' %}<span class="chip ok">Eigen login</span>
+            {% else %}<span class="chip">Niet gekoppeld</span>{% endif %}</td>
+        {% endfor %}
+        <td class="muted small">{{ r.last_seen|ts }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="{{ services|length + 2 }}" class="muted">Nog geen medewerkers. Voeg er hierboven een toe.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

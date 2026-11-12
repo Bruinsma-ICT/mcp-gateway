@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<p class="small"><a href="/admin">← Medewerkers</a></p>
+<h1>{{ u.name }}</h1>
+<p class="sub">{{ u.upn }} · laatst actief in Copilot: {{ u.last_seen|ts }}</p>
+
+<div class="grid">
+{% for c in cards %}
+  <div class="card" id="{{ c.svc.key }}">
+    <div class="card-head">
+      <h2>{{ c.svc.display_name }}</h2>
+      {% if c.linked %}<span class="chip ok">{{ 'Eigen login' if c.oauth else 'Gekoppeld' }}</span>{% else %}<span class="chip">Niet gekoppeld</span>{% endif %}
+    </div>
+
+    {% if test and test.service == c.svc.key %}
+      <div class="flash {{ 'ok' if test.ok else 'error' }}" style="margin:12px 0 0">{{ test.text }}</div>
+    {% endif %}
+
+    {% if c.oauth %}
+      <p class="muted small">Deze dienst gebruikt OAuth: de medewerker koppelt zelf via een link in Copilot.</p>
+      {% if c.linked %}
+      <form method="post" action="/admin/users/{{ u.oid }}/{{ c.svc.key }}/unlink" class="actions">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="danger" type="submit">Koppeling intrekken</button>
+      </form>
+      {% endif %}
+    {% else %}
+      <form method="post" action="/admin/users/{{ u.oid }}/{{ c.svc.key }}" autocomplete="off">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% for fld in c.fields %}
+          <label for="{{ c.svc.key }}-{{ fld.f.name }}">{{ fld.f.label }}</label>
+          {% if fld.f.secret %}
+            <input type="password" id="{{ c.svc.key }}-{{ fld.f.name }}" name="{{ fld.f.name }}" autocomplete="new-password"
+                   placeholder="{{ '•••••••• (leeg laten = ongewijzigd)' if fld.is_set else '' }}">
+          {% else %}
+            <input type="text" id="{{ c.svc.key }}-{{ fld.f.name }}" name="{{ fld.f.name }}" value="{{ fld.value }}">
+          {% endif %}
+          {% if fld.f.help %}<div class="help">{{ fld.f.help }}</div>{% endif %}
+        {% endfor %}
+        <div class="actions">
+          <button class="primary" type="submit" name="action" value="save_test">Opslaan en testen</button>
+          <button type="submit" name="action" value="save">Opslaan</button>
+        </div>
+      </form>
+      {% if c.linked %}
+      <div class="actions">
+        <form class="inline" method="post" action="/admin/users/{{ u.oid }}/{{ c.svc.key }}/test">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Verbinding testen</button></form>
+        <form class="inline" method="post" action="/admin/users/{{ u.oid }}/{{ c.svc.key }}/unlink"
+              onsubmit='return confirm({{ (c.svc.display_name ~ " ontkoppelen voor " ~ u.name ~ "?")|tojson }})'>
+          <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Ontkoppelen</button></form>
+      </div>
+      <p class="muted small">Laatst gewijzigd {{ c.updated|ts }} door {{ c.updated_by }}</p>
+      {% endif %}
+    {% endif %}
+  </div>
+{% endfor %}
+</div>
+
+<div class="card">
+  <h2>Medewerker verwijderen</h2>
+  <p class="muted small">Verwijdert de medewerker en alle gekoppelde API-gegevens uit de gateway, bijvoorbeeld bij uitdiensttreding.</p>
+  <form method="post" action="/admin/users/{{ u.oid }}/delete" onsubmit='return confirm({{ (u.name ~ " en alle koppelingen verwijderen?")|tojson }})'>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Verwijderen</button>
+  </form>
+</div>
+{% endblock %}

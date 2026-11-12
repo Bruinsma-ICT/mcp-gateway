@@ -1,56 +1,60 @@
-# MCP-gateway voor Microsoft Copilot
+# MCP Gateway for Microsoft Copilot
 
-Met deze gateway kunnen medewerkers van Bruinsma Kantoor & ICT de MCP-servers van **Autotask, IT Glue en Datto RMM** gebruiken in Microsoft Copilot (Copilot Studio, Teams, M365 Copilot). In een beheerportaal koppel je per medewerker de juiste API-gebruiker.
+This gateway lets the users of an organization use MCP servers such as **Autotask, IT Glue and Datto RMM** in Microsoft Copilot (Copilot Studio, Teams, M365 Copilot). In an admin portal, you link each user to the right API user.
+
+The gateway is **whitelabel**: each organization deploys it in its own Azure tenant, with its own name, logo, colors, services and domain, without changing the code. See [docs/whitelabel.md](docs/whitelabel.md).
 
 ```
-Medewerker in Copilot ──(Entra ID)──► MCP-gateway ──(API-gegevens van díe medewerker)──► Autotask / IT Glue / Datto RMM MCP
-                                          │
-                                          └── /admin  beheerportaal (Entra-login, rol Gateway.Admin)
+User in Copilot ──(Entra ID)──► MCP Gateway ──(API credentials of that user)──► Autotask / IT Glue / Datto RMM MCP
+                                     │
+                                     └── /admin  admin portal (Entra sign-in, role Gateway.Admin)
 ```
 
-* **Copilot** kent alleen Entra ID. De API-gegevens ziet het nooit.
-* **Beheerportaal** (`/admin`): medewerker opzoeken, API-gegevens per dienst invullen, testen, ontkoppelen, en een auditlog.
-* **Generiek**: welke velden en headers een dienst gebruikt, staat in [`config/config.yaml`](config/config.yaml). Een nieuwe MCP voeg je toe zonder code aan te passen.
-* **Veilig**: API-gegevens worden versleuteld opgeslagen, geheimen staan in Key Vault, GitHub logt in bij Azure via OIDC (geen wachtwoorden) en het portaal is beschermd tegen CSRF.
+* **Copilot** only knows Entra ID. It never sees the API credentials.
+* **Admin portal** (`/admin`): look up users, enter API credentials per service, test, unlink, and view an audit log.
+* **Generic**: the fields and headers a service uses are defined in [`config/config.yaml`](config/config.yaml). You add a new MCP without changing code.
+* **Whitelabel**: set the name, logo, color, support text, time zone and resource names through `branding` and the `.bicepparam` files.
+* **Secure**: API credentials are stored encrypted, secrets live in Key Vault, GitHub signs in to Azure with OIDC (no passwords), and the portal is protected against CSRF.
 
-## Omgevingen
+## Environments
 
-| Omgeving | Wanneer | Image-tag |
+| Environment | When | Image tag |
 |---|---|---|
-| **staging** | elke push/merge naar `main` | `sha-<commit>` en `staging` |
-| **productie** | git-tag `vX.Y.Z` op een commit die al op staging stond, na goedkeuring | dezelfde image, plus `vX.Y.Z` en `production` |
+| **staging** | every push/merge to `main` | `sha-<commit>` and `staging` |
+| **production** | git tag `vX.Y.Z` on a commit that is already on staging, after approval | the same image, plus `vX.Y.Z` and `production` |
 
-Productie krijgt dus precies de image die op staging getest is. Er wordt niets opnieuw gebouwd.
+Production gets exactly the image that was tested on staging. Nothing is rebuilt.
 
 ## Repository
 
 ```
-mcpgw/                 applicatie (Starlette)
-  templates/           HTML van het beheerportaal
-config/config.yaml     diensten, velden en headers (geen geheimen)
-infra/                 Bicep: Container Apps, Key Vault, opslag, identiteit
-  staging.bicepparam   instellingen per omgeving
+mcpgw/                 application (Starlette)
+  templates/           admin portal HTML
+config/config.yaml     services, fields and headers (no secrets)
+infra/                 Bicep: Container Apps, Key Vault, storage, identity
+  staging.bicepparam   settings per environment
   production.bicepparam
-scripts/bootstrap-azure.sh   eenmalige inrichting per omgeving
-.github/workflows/     CI, image bouwen, uitrollen
-tests/                 integratietests met nep-Entra, nep-Graph en nep-leveranciers
-docs/                  uitrol, configuratie, werkwijze
+scripts/bootstrap-azure.sh   one-time setup per environment
+.github/workflows/     CI, image build, deployment
+tests/                 integration tests with fake Entra, fake Graph and fake vendors
+docs/                  deployment, configuration, development workflow
 ```
 
-## Aan de slag
+## Getting started
 
-1. **Eerste inrichting** (eenmalig per omgeving): [docs/uitrol.md](docs/uitrol.md)
-2. **Headernamen en diensten instellen**: [docs/configuratie.md](docs/configuratie.md)
-3. **Dagelijkse werkwijze** (branches, releases, terugdraaien): [docs/werkwijze.md](docs/werkwijze.md)
+0. **Deploy for your own organization**: [docs/whitelabel.md](docs/whitelabel.md)
+1. **Initial setup** (once per environment): [docs/deployment.md](docs/deployment.md)
+2. **Configure header names and services**: [docs/configuration.md](docs/configuration.md)
+3. **Day-to-day workflow** (branches, releases, rollback): [docs/development-workflow.md](docs/development-workflow.md)
 
-## Lokaal ontwikkelen
+## Local development
 
 ```bash
 python -m venv .venv && . .venv/bin/activate       # Windows: .venv\Scripts\activate
 pip install -r requirements.txt -r requirements-dev.txt
 pytest && ruff check .
 
-cp .env.example .env                                # vul in; sleutels via: python -m mcpgw.cli genkeys
+cp .env.example .env                                # fill in; keys via: python -m mcpgw.cli genkeys
 set -a; . ./.env; set +a
 uvicorn mcpgw:app_from_env --factory --port 8080 --reload
 ```

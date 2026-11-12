@@ -1,4 +1,4 @@
-"""Entra ID: tokens van Copilot valideren, browser-login (OIDC) en medewerkers opzoeken via Graph."""
+"""Entra ID: validate tokens from Copilot, browser sign-in (OIDC) and look up users via Graph."""
 from __future__ import annotations
 
 import asyncio
@@ -39,13 +39,13 @@ class EntraValidator:
                 options={"require": ["exp", "iss", "aud", "oid"]}, leeway=60,
             )
         except Exception as e:  # noqa: BLE001
-            raise AuthError(f"Ongeldig token: {e}") from e
+            raise AuthError(f"Invalid token: {e}") from e
         if claims.get("iss") not in self.cfg.valid_issuers:
-            raise AuthError("Onbekende uitgever")
+            raise AuthError("Unknown issuer")
         if claims.get("tid") and claims["tid"] != self.cfg.tenant_id:
-            raise AuthError("Verkeerde tenant")
+            raise AuthError("Wrong tenant")
         if nonce is not None and claims.get("nonce") != nonce:
-            raise AuthError("Nonce klopt niet")
+            raise AuthError("Nonce mismatch")
         return claims
 
     @staticmethod
@@ -57,10 +57,10 @@ class EntraValidator:
     async def validate_access_token(self, token: str) -> User:
         claims = await asyncio.to_thread(self._decode, token, self.cfg.audiences)
         if self.cfg.required_scope and self.cfg.required_scope not in (claims.get("scp") or "").split():
-            raise AuthError(f"Scope '{self.cfg.required_scope}' ontbreekt")
+            raise AuthError(f"Scope '{self.cfg.required_scope}' is missing")
         user = self._user(claims)
         if self.cfg.user_role and self.cfg.user_role not in user.roles:
-            raise AuthError(f"App-rol '{self.cfg.user_role}' ontbreekt")
+            raise AuthError(f"App role '{self.cfg.user_role}' is missing")
         return user
 
     async def validate_id_token(self, token: str, nonce: str) -> User:
@@ -69,7 +69,7 @@ class EntraValidator:
 
 
 class GraphClient:
-    """Medewerker opzoeken op e-mailadres/UPN (applicatiemachtiging User.Read.All)."""
+    """Look up a user by email address/UPN (application permission User.Read.All)."""
 
     def __init__(self, cfg: EntraConfig, http: httpx.AsyncClient):
         self.cfg = cfg
@@ -84,7 +84,7 @@ class GraphClient:
             "client_secret": self.cfg.client_secret, "scope": f"{self.cfg.graph_base}/.default",
         })
         if r.status_code != 200:
-            raise AuthError(f"Graph-token niet gekregen ({r.status_code})")
+            raise AuthError(f"Could not obtain Graph token ({r.status_code})")
         data = r.json()
         self._token = (data["access_token"], time.time() + int(data.get("expires_in", 3600)))
         return self._token[0]
@@ -99,7 +99,7 @@ class GraphClient:
         if r.status_code == 404:
             return None
         if r.status_code == 403:
-            raise AuthError("Gateway mist de Graph-machtiging User.Read.All (applicatie)")
+            raise AuthError("Gateway lacks the Graph permission User.Read.All (application)")
         r.raise_for_status()
         u = r.json()
         return {"oid": u["id"], "upn": u.get("userPrincipalName") or u.get("mail") or upn,

@@ -1,4 +1,4 @@
-"""Nep-Entra ID en nep-leverancier (OAuth + MCP) voor de integratietest."""
+"""Fake Entra ID and fake vendor (OAuth + MCP) for the integration test."""
 import base64
 import hashlib
 import json
@@ -26,19 +26,19 @@ class MockState:
         self.browser_user = "alice-oid"
         self.browser_roles = []
         self.graph_users = {}      # upn -> oid
-        self.api_users = {}        # (user, secret) -> naam bij leverancier
+        self.api_users = {}        # (user, secret) -> name at vendor
         self.entra_codes = {}
         self.vendor_clients = {}
         self.vendor_codes = {}
         self.access_tokens = {}   # token -> user
         self.refresh_tokens = {}  # token -> user
-        self.dcr_allowed_redirects = None  # None = alles toegestaan
+        self.dcr_allowed_redirects = None  # None = everything allowed
         self.calls = []
 
 
 def make_entra_token(base, oid, aud, scp="mcp.access", nonce=None, **extra):
     claims = {"iss": f"{base}/entra/{TENANT}/v2.0", "aud": aud, "oid": oid, "tid": TENANT,
-              "preferred_username": f"{oid}@bruinsmakantoor.nl", "exp": int(time.time()) + 3600,
+              "preferred_username": f"{oid}@contoso.example", "exp": int(time.time()) + 3600,
               "iat": int(time.time()), **extra}
     if scp:
         claims["scp"] = scp
@@ -82,7 +82,7 @@ def build_mock(st: MockState) -> Starlette:
                              "userPrincipalName": upn, "accountEnabled": True})
 
     async def header_mcp(request: Request):
-        """Leverancier met API-gegevens in headers (zoals Autotask)."""
+        """Vendor with API credentials in headers (like Autotask)."""
         user = st.api_users.get((request.headers.get("x-api-user"), request.headers.get("x-api-secret")))
         if not request.headers.get("x-api-user"):
             return JSONResponse({"code": "AUTHENTICATION_FAILED",
@@ -105,11 +105,11 @@ def build_mock(st: MockState) -> Starlette:
                 {"name": "get_company", "inputSchema": {"type": "object"}}]}})
         async def gen():
             payload = {"jsonrpc": "2.0", "id": msg["id"],
-                       "result": {"content": [{"type": "text", "text": f"resultaat voor {user}"}]}}
+                       "result": {"content": [{"type": "text", "text": f"result for {user}"}]}}
             yield f"event: message\ndata: {json.dumps(payload)}\n\n".encode()
         return StreamingResponse(gen(), media_type="text/event-stream")
 
-    # ---------- leverancier ----------
+    # ---------- vendor ----------
     async def prm(request):
         return JSONResponse({"resource": f"{st.base}/vendor/mcp",
                              "authorization_servers": [f"{st.base}/vendor"]})
@@ -179,10 +179,10 @@ def build_mock(st: MockState) -> Starlette:
         if m == "tools/call":
             async def gen():
                 payload = {"jsonrpc": "2.0", "id": msg["id"],
-                           "result": {"content": [{"type": "text", "text": f"ticket voor {user}"}]}}
+                           "result": {"content": [{"type": "text", "text": f"ticket for {user}"}]}}
                 yield f"event: message\ndata: {json.dumps(payload)}\n\n".encode()
             return StreamingResponse(gen(), media_type="text/event-stream")
-        return JSONResponse({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "nee"}})
+        return JSONResponse({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "no"}})
 
     return Starlette(routes=[
         Route(f"/entra/{TENANT}/discovery/v2.0/keys", jwks),

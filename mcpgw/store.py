@@ -1,4 +1,4 @@
-"""Versleutelde opslag (SQLite + Fernet): API-gegevens, OAuth-tokens, medewerkers en auditlog."""
+"""Encrypted storage (SQLite + Fernet): API credentials, OAuth tokens, users and audit log."""
 from __future__ import annotations
 
 import json
@@ -52,7 +52,7 @@ class Store:
         with self._lock, self._db:
             self._db.execute(sql, args)
 
-    # --- API-gegevens per medewerker per service (beheerportaal) ---
+    # --- API credentials per user per service (admin portal) ---
     def get_cred(self, oid: str, service: str) -> Optional[dict]:
         rows = self._q("SELECT blob FROM creds WHERE user_oid=? AND service=?", (oid, service))
         return self._dec(rows[0][0]) if rows else None
@@ -68,7 +68,7 @@ class Store:
         return {(o, s): (u, by) for o, s, u, by in
                 self._q("SELECT user_oid, service, updated, updated_by FROM creds")}
 
-    # --- medewerkers ---
+    # --- users ---
     def upsert_user(self, oid: str, upn: str, name: str, seen: bool = False) -> None:
         with self._lock, self._db:
             self._db.execute(
@@ -99,7 +99,7 @@ class Store:
         rows = self._q("SELECT ts, actor, action, target, service, detail FROM audit ORDER BY ts DESC LIMIT ?", (limit,))
         return [dict(zip(("ts", "actor", "action", "target", "service", "detail"), r, strict=True)) for r in rows]
 
-    # --- OAuth-tokens per medewerker (services met auth.type oauth) ---
+    # --- OAuth tokens per user (services with auth.type oauth) ---
     def get_token(self, oid: str, service: str) -> Optional[dict]:
         rows = self._q("SELECT blob FROM tokens WHERE user_oid=? AND service=?", (oid, service))
         return self._dec(rows[0][0]) if rows else None

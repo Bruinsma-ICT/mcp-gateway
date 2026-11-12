@@ -1,7 +1,7 @@
-"""OAuth-client richting de MCP-server van de leverancier (per gebruiker).
+"""OAuth client towards the vendor's MCP server (per user).
 
-Ondersteunt: ontdekking via RFC 9728 / RFC 8414, Dynamic Client Registration (RFC 7591)
-of een vooraf geregistreerde client, PKCE (S256), resource-indicator (RFC 8707) en refresh.
+Supports: discovery via RFC 9728 / RFC 8414, Dynamic Client Registration (RFC 7591)
+or a pre-registered client, PKCE (S256), resource indicator (RFC 8707) and refresh.
 """
 from __future__ import annotations
 
@@ -69,13 +69,13 @@ class UpstreamOAuth:
         return None
 
     async def metadata(self, svc: ServiceConfig) -> dict:
-        """Endpoints van de autorisatieserver van een service (gecachet)."""
+        """Endpoints of a service's authorization server (cached)."""
         if svc.key in self._meta:
             return self._meta[svc.key]
         o = svc.oauth
         meta: dict = {}
         if not (o.authorization_endpoint and o.token_endpoint):
-            # 1. Protected resource metadata (via WWW-Authenticate of well-known)
+            # 1. Protected resource metadata (via WWW-Authenticate or well-known)
             prm_urls = []
             try:
                 r = await self.http.post(
@@ -96,7 +96,7 @@ class UpstreamOAuth:
                 _well_known(issuer, "oauth-authorization-server") + _well_known(issuer, "openid-configuration")
             ) or {}
             if not meta:
-                raise UpstreamAuthError(f"Kon OAuth-metadata van {svc.display_name} niet vinden")
+                raise UpstreamAuthError(f"Could not find OAuth metadata for {svc.display_name}")
             if prm.get("scopes_supported") and not o.scopes:
                 meta["_prm_scopes"] = prm["scopes_supported"]
         meta["authorization_endpoint"] = o.authorization_endpoint or meta.get("authorization_endpoint")
@@ -106,7 +106,7 @@ class UpstreamOAuth:
         return meta
 
     async def client(self, svc: ServiceConfig) -> dict:
-        """client_id/secret: vast geconfigureerd of via Dynamic Client Registration."""
+        """client_id/secret: statically configured or via Dynamic Client Registration."""
         if svc.oauth.client_id:
             return {"client_id": svc.oauth.client_id, "client_secret": svc.oauth.client_secret}
         async with self._lock(f"client:{svc.key}"):
@@ -117,11 +117,11 @@ class UpstreamOAuth:
             reg = meta.get("registration_endpoint")
             if not reg:
                 raise UpstreamAuthError(
-                    f"{svc.display_name} biedt geen Dynamic Client Registration; "
-                    "vul oauth.client_id in de configuratie in."
+                    f"{svc.display_name} does not offer Dynamic Client Registration; "
+                    "set oauth.client_id in the configuration."
                 )
             body = {
-                "client_name": "Bruinsma MCP-gateway",
+                "client_name": self.cfg.branding.registration_name,
                 "redirect_uris": [self.cfg.redirect_uri()],
                 "grant_types": ["authorization_code", "refresh_token"],
                 "response_types": ["code"],
@@ -130,8 +130,8 @@ class UpstreamOAuth:
             r = await self.http.post(reg, json=body)
             if r.status_code not in (200, 201):
                 raise UpstreamAuthError(
-                    f"Registratie bij {svc.display_name} geweigerd ({r.status_code}): {r.text[:300]}. "
-                    "Waarschijnlijk staat de redirect-URI van de gateway niet op hun allowlist."
+                    f"Registration with {svc.display_name} rejected ({r.status_code}): {r.text[:300]}. "
+                    "The gateway's redirect URI is probably not on their allowlist."
                 )
             data = r.json()
             client = {
@@ -177,10 +177,10 @@ class UpstreamOAuth:
             meta["token_endpoint"], data=data, auth=auth, headers={"Accept": "application/json"}
         )
         if r.status_code != 200:
-            raise UpstreamAuthError(f"Tokenaanvraag {svc.display_name} mislukt ({r.status_code}): {r.text[:300]}")
+            raise UpstreamAuthError(f"Token request to {svc.display_name} failed ({r.status_code}): {r.text[:300]}")
         tok = r.json()
         if "access_token" not in tok:
-            raise UpstreamAuthError("Geen access_token ontvangen")
+            raise UpstreamAuthError("No access_token received")
         tok["expires_at"] = time.time() + int(tok.get("expires_in", 3600))
         return tok
 
@@ -193,7 +193,7 @@ class UpstreamOAuth:
         })
 
     async def access_token(self, oid: str, svc: ServiceConfig, force_refresh: bool = False) -> Optional[str]:
-        """Geldig access token voor deze gebruiker, ververst indien nodig. None = (opnieuw) koppelen."""
+        """Valid access token for this user, refreshed if needed. None = (re)link required."""
         async with self._lock(f"tok:{oid}:{svc.key}"):
             tok = self.store.get_token(oid, svc.key)
             if not tok:

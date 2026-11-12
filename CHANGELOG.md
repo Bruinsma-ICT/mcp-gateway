@@ -1,14 +1,24 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Whitelabel: name, logo, colors, support text and time zone are configurable through `branding` in `config/config.yaml` or `BRAND_*` variables. See `docs/whitelabel.md`.
+- `MCPGW_CONFIG_YAML` and Bicep parameter `gatewayConfigYaml`: supply your own configuration without building your own image.
+- Bicep parameter `namePrefix` for resource names, and `RESOURCE_GROUP` in the bootstrap script.
+
+### Changed
+- Bicep: `autotaskMcpUrl`, `itglueMcpUrl` and `dattoRmmMcpUrl` are replaced by the generic object `appSettings`. Update existing bicepparam files.
+- No more references to a specific organization in code, tests and documentation.
+- All code, UI, messages and documentation are now in English. Audit log actions are recorded with English names; existing entries keep their Dutch names.
+- CI job names changed (Lint and tests, Validate Bicep, Build image (no push)); update branch protection required checks.
 
 ## [2.0.0]
-### Toegevoegd
-- Beheerportaal (`/admin`): per medewerker API-gegevens per dienst koppelen, testen en ontkoppelen, plus een auditlog.
-- Generieke credential-injectie via headers of queryparameters, ingesteld in `config/config.yaml`.
-- Diensten Autotask, IT Glue en Datto RMM.
-- GitHub Actions: CI, uitrol naar staging bij `main`, naar productie bij tag `v*`.
-- Infrastructuur als code (Bicep) en een bootstrap-script per omgeving.
+### Added
+- Admin portal (`/admin`): link, test and unlink API credentials per service for each user, plus an audit log.
+- Generic credential injection through headers or query parameters, configured in `config/config.yaml`.
+- Services Autotask, IT Glue and Datto RMM.
+- GitHub Actions: CI, deployment to staging on `main`, to production on tag `v*`.
+- Infrastructure as code (Bicep) and a bootstrap script per environment.
 
 ## [1.0.0]
-- Eerste versie: OAuth-proxy richting de MCP-servers van leveranciers.
+- First version: OAuth proxy to the vendors' MCP servers.

@@ -13,7 +13,7 @@ from cryptography.fernet import Fernet
 from starlette.testclient import TestClient
 
 from mcpgw.app import create_app
-from mcpgw.config import Config, CredentialField, EntraConfig, ServiceConfig, UpstreamOAuthConfig
+from mcpgw.config import BrandingConfig, Config, CredentialField, EntraConfig, ServiceConfig, UpstreamOAuthConfig
 from mcpgw.credentials import render
 from tests.mock_servers import GW_CLIENT_ID, TENANT, MockState, build_mock, make_entra_token
 
@@ -52,16 +52,18 @@ def gw(mock, tmp_path):
                           audiences=[f"api://{GW_CLIENT_ID}"], required_scope="mcp.access",
                           authority=f"{mock.base}/entra", graph_base=f"{mock.base}/graph"),
         sqlite_path=str(tmp_path / "t.db"), encryption_key=Fernet.generate_key().decode(),
-        session_secret="sessie-geheim", link_secret="s3cret",
+        session_secret="session-secret", link_secret="s3cret",
+        branding=BrandingConfig(organization="Contoso", accent_color="#0b6e4f",
+                                email_placeholder="name@contoso.example", support_text="Questions? Call the service desk."),
         services={
             "autotask": ServiceConfig(
                 "autotask", "Autotask", f"{mock.base}/hvendor/mcp", "credentials",
-                fields=[CredentialField("username", "API-gebruikersnaam"),
+                fields=[CredentialField("username", "API username"),
                         CredentialField("secret", "Secret", secret=True),
                         CredentialField("tenant", "Tenant")],
                 headers={"X-Api-User": "{username}", "X-Api-Secret": "{secret}"},
                 query={"tenant": "{tenant}"}),
-            "oauthsvc": ServiceConfig("oauthsvc", "OAuth-dienst", f"{mock.base}/vendor/mcp", "oauth",
+            "oauthsvc": ServiceConfig("oauthsvc", "OAuth service", f"{mock.base}/vendor/mcp", "oauth",
                                       oauth=UpstreamOAuthConfig()),
         },
     )
@@ -71,7 +73,7 @@ def gw(mock, tmp_path):
 
 
 def bearer(mock, oid="alice-oid", **kw):
-    kw.setdefault("preferred_username", f"{oid}@bruinsmakantoor.nl")
+    kw.setdefault("preferred_username", f"{oid}@contoso.example")
     return {**H, "authorization": "Bearer " + make_entra_token(mock.base, oid, f"api://{GW_CLIENT_ID}", **kw)}
 
 
@@ -88,7 +90,7 @@ def browse(gw, url):
             url = GW + loc if loc.startswith("/") else loc
             continue
         return r
-    raise AssertionError("te veel redirects")
+    raise AssertionError("too many redirects")
 
 
 def csrf_of(html):
@@ -103,24 +105,24 @@ def admin_login(gw, mock, oid="admin-oid"):
     return csrf_of(r.text)
 
 
-# ------------------------------------------------------------------ algemeen
+# ------------------------------------------------------------------ general
 def test_render_templates():
-    v = {"u": "api@x.nl", "s": "geheim"}
-    assert render("{u}", v) == "api@x.nl"
-    assert render("Basic {basic:u:s}", v) == "Basic YXBpQHgubmw6Z2VoZWlt"
-    assert render("{b64:s}", v) == "Z2VoZWlt"
+    v = {"u": "api@x.com", "s": "secret"}
+    assert render("{u}", v) == "api@x.com"
+    assert render("Basic {basic:u:s}", v) == "Basic YXBpQHguY29tOnNlY3JldA=="
+    assert render("{b64:s}", v) == "c2VjcmV0"
 
 
-def test_geen_of_ongeldig_token(gw, mock):
+def test_missing_or_invalid_token(gw, mock):
     r = gw.post("/mcp/autotask", json=rpc("initialize"), headers=H)
     assert r.status_code == 401 and "resource_metadata" in r.headers["www-authenticate"]
     assert gw.post("/mcp/autotask", json=rpc("initialize"), headers=bearer(mock, scp="x")).status_code == 401
-    bad = {**H, "authorization": "Bearer " + make_entra_token(mock.base, "x", "api://andere-app")}
+    bad = {**H, "authorization": "Bearer " + make_entra_token(mock.base, "x", "api://other-app")}
     assert gw.post("/mcp/autotask", json=rpc("initialize"), headers=bad).status_code == 401
 
 
-# ------------------------------------------------------------------ API-gegevens via portaal
-def test_portaal_vereist_login_en_rol(gw, mock):
+# ------------------------------------------------------------------ API credentials via portal
+def test_portal_requires_sign_in_and_role(gw, mock):
     r = gw.get("/admin", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"].startswith("/admin/login")
     mock.browser_user, mock.browser_roles = "bob-oid", []
@@ -129,114 +131,114 @@ def test_portaal_vereist_login_en_rol(gw, mock):
     assert gw.get("/admin", follow_redirects=False).status_code == 302
 
 
-def test_niet_gekoppelde_medewerker_ziet_uitleg(gw, mock):
+def test_unlinked_user_sees_explanation(gw, mock):
     r = gw.post("/mcp/autotask", json=rpc("tools/list"), headers=bearer(mock))
     assert [t["name"] for t in r.json()["result"]["tools"]] == ["autotask_status"]
     r = gw.post("/mcp/autotask", json=rpc("tools/call", name="autotask_status"), headers=bearer(mock))
     assert "/admin" in r.json()["result"]["content"][0]["text"]
 
 
-def test_volledige_beheerflow(gw, mock):
-    # alice gebruikt Copilot -> verschijnt automatisch in het portaal
+def test_full_admin_flow(gw, mock):
+    # alice uses Copilot -> appears automatically in the portal
     gw.post("/mcp/autotask", json=rpc("initialize"), headers=bearer(mock))
     csrf = admin_login(gw, mock)
-    assert "alice-oid@bruinsmakantoor.nl" in gw.get("/admin").text
+    assert "alice-oid@contoso.example" in gw.get("/admin").text
 
-    # nieuwe medewerker toevoegen via Graph
-    mock.graph_users["carol@bruinsmakantoor.nl"] = "carol-oid"
-    r = gw.post("/admin/users", data={"csrf": csrf, "upn": "carol@bruinsmakantoor.nl"}, follow_redirects=False)
+    # add a new user via Graph
+    mock.graph_users["carol@contoso.example"] = "carol-oid"
+    r = gw.post("/admin/users", data={"csrf": csrf, "upn": "carol@contoso.example"}, follow_redirects=False)
     assert r.headers["location"] == "/admin/users/carol-oid"
-    r = gw.post("/admin/users", data={"csrf": csrf, "upn": "onbekend@bruinsmakantoor.nl"})
-    assert "bestaat niet" in r.text
+    r = gw.post("/admin/users", data={"csrf": csrf, "upn": "unknown@contoso.example"})
+    assert "does not exist" in r.text
 
-    # API-gegevens koppelen + testen
-    mock.api_users[("api-alice", "geheim-1")] = "Alice (API)"
+    # link API credentials + test
+    mock.api_users[("api-alice", "secret-1")] = "Alice (API)"
     r = gw.post("/admin/users/alice-oid/autotask", follow_redirects=True, data={
-        "csrf": csrf, "action": "save_test", "username": "api-alice", "secret": "geheim-1", "tenant": "t1"})
-    assert "opgeslagen" in r.text and "2 tools beschikbaar" in r.text
-    assert "geheim-1" not in r.text           # secret wordt nooit teruggetoond
+        "csrf": csrf, "action": "save_test", "username": "api-alice", "secret": "secret-1", "tenant": "t1"})
+    assert "saved" in r.text and "2 tools available" in r.text
+    assert "secret-1" not in r.text           # the secret is never shown again
     assert 'value="api-alice"' in r.text
 
-    # Copilot-verzoeken worden doorgestuurd met alice' API-gegevens
+    # Copilot requests are forwarded with alice's API credentials
     r = gw.post("/mcp/autotask", json=rpc("initialize"), headers=bearer(mock))
     assert r.headers["mcp-session-id"] == "hv-1"
     r = gw.post("/mcp/autotask", json=rpc("tools/call", name="search_tickets"), headers=bearer(mock))
-    assert "resultaat voor Alice (API)" in r.text
+    assert "result for Alice (API)" in r.text
     assert mock.calls[-1] == ("Alice (API)", "tools/call", "t1")
 
-    # secret leeg laten = ongewijzigd; gebruikersnaam wijzigen werkt
-    mock.api_users[("api-alice-2", "geheim-1")] = "Alice 2"
+    # leaving the secret empty = unchanged; changing the username works
+    mock.api_users[("api-alice-2", "secret-1")] = "Alice 2"
     gw.post("/admin/users/alice-oid/autotask", data={
         "csrf": csrf, "action": "save", "username": "api-alice-2", "secret": "", "tenant": "t1"})
     r = gw.post("/mcp/autotask", json=rpc("tools/call", name="x"), headers=bearer(mock))
-    assert "resultaat voor Alice 2" in r.text
+    assert "result for Alice 2" in r.text
 
-    # bob blijft niet gekoppeld
+    # bob stays unlinked
     r = gw.post("/mcp/autotask", json=rpc("tools/list"), headers=bearer(mock, "bob-oid"))
     assert r.json()["result"]["tools"][0]["name"] == "autotask_status"
 
-    # leverancier weigert gegevens -> uitleg i.p.v. 401 (anders vraagt Copilot opnieuw om in te loggen)
+    # vendor rejects credentials -> explanation instead of 401 (otherwise Copilot asks to sign in again)
     mock.api_users.clear()
     r = gw.post("/mcp/autotask", json=rpc("tools/call", name="autotask_status"), headers=bearer(mock))
-    assert r.status_code == 200 and "weigert" in r.json()["result"]["content"][0]["text"]
+    assert r.status_code == 200 and "rejects" in r.json()["result"]["content"][0]["text"]
 
-    # ontkoppelen + auditlog
+    # unlink + audit log
     gw.post("/admin/users/alice-oid/autotask/unlink", data={"csrf": csrf})
     r = gw.post("/mcp/autotask", json=rpc("tools/list"), headers=bearer(mock))
     assert r.json()["result"]["tools"][0]["name"] == "autotask_status"
     audit = gw.get("/admin/audit").text
-    for actie in ("ingelogd", "medewerker-toegevoegd", "api-gegevens-opgeslagen", "verbinding-getest", "ontkoppeld"):
-        assert actie in audit
-    assert "geheim-1" not in audit
+    for action in ("signed-in", "user-added", "credentials-saved", "connection-tested", "unlinked"):
+        assert action in audit
+    assert "secret-1" not in audit
 
-    # medewerker verwijderen
+    # delete user
     gw.post("/admin/users/carol-oid/delete", data={"csrf": csrf})
     assert "carol@" not in gw.get("/admin").text
 
 
-def test_csrf_verplicht(gw, mock):
+def test_csrf_required(gw, mock):
     admin_login(gw, mock)
     gw.post("/mcp/autotask", json=rpc("initialize"), headers=bearer(mock))
-    r = gw.post("/admin/users/alice-oid/autotask", data={"csrf": "fout", "username": "a", "secret": "b", "tenant": "c"})
+    r = gw.post("/admin/users/alice-oid/autotask", data={"csrf": "wrong", "username": "a", "secret": "b", "tenant": "c"})
     assert r.status_code == 400
     assert gw.app.state.ctx.store.get_cred("alice-oid", "autotask") is None
 
 
-def test_onvolledige_gegevens_geweigerd(gw, mock):
+def test_incomplete_credentials_rejected(gw, mock):
     csrf = admin_login(gw, mock)
     gw.post("/mcp/autotask", json=rpc("initialize"), headers=bearer(mock))
     r = gw.post("/admin/users/alice-oid/autotask", data={"csrf": csrf, "action": "save", "username": "a", "secret": ""})
-    assert "vul alle velden in" in r.text
+    assert "fill in all fields" in r.text
 
 
-def test_secrets_versleuteld_opgeslagen(gw, mock, tmp_path):
-    gw.app.state.ctx.store.put_cred("x", "autotask", {"secret": "supergeheim"}, "test")
-    assert b"supergeheim" not in (tmp_path / "t.db").read_bytes()
+def test_secrets_stored_encrypted(gw, mock, tmp_path):
+    gw.app.state.ctx.store.put_cred("x", "autotask", {"secret": "topsecret"}, "test")
+    assert b"topsecret" not in (tmp_path / "t.db").read_bytes()
 
 
-# ------------------------------------------------------------------ OAuth-modus (blijft ondersteund)
+# ------------------------------------------------------------------ OAuth mode (still supported)
 def oauth_link(gw, mock, oid="alice-oid"):
     r = gw.post("/mcp/oauthsvc", json=rpc("tools/call", name="oauthsvc_status"), headers=bearer(mock, oid))
     text = r.json()["result"]["content"][0]["text"]
     return text[text.index(GW):].split()[0]
 
 
-def test_oauth_flow_en_link_van_collega(gw, mock):
+def test_oauth_flow_and_colleague_link(gw, mock):
     link = oauth_link(gw, mock)
     mock.browser_user = "bob-oid"
     assert browse(gw, link).status_code == 403
     mock.browser_user = "alice-oid"
     r = browse(gw, oauth_link(gw, mock))
-    assert r.status_code == 200 and "gekoppeld" in r.text
+    assert r.status_code == 200 and "linked" in r.text
     r = gw.post("/mcp/oauthsvc", json=rpc("tools/call", name="get_ticket"), headers=bearer(mock))
-    assert "ticket voor vendor-alice-oid" in r.text
+    assert "ticket for vendor-alice-oid" in r.text
     mock.access_tokens.clear()
     r = gw.post("/mcp/oauthsvc", json=rpc("tools/list"), headers=bearer(mock))
     assert r.json()["result"]["tools"][0]["name"] == "get_ticket"
 
 
-# ------------------------------------------------------------------ configuratie in de repository
-def test_repository_config_laadt(monkeypatch, tmp_path):
+# ------------------------------------------------------------------ configuration in the repository
+def test_repository_config_loads(monkeypatch, tmp_path):
     from pathlib import Path
 
     from mcpgw.config import load_config
@@ -251,3 +253,46 @@ def test_repository_config_laadt(monkeypatch, tmp_path):
     assert set(cfg.services) == {"autotask", "itglue", "datto-rmm"}
     assert cfg.services["autotask"].upstream_url == "https://mcp19.autotask.net/mcp"
     assert all(s.auth_type == "credentials" for s in cfg.services.values())
+    assert cfg.branding.full_name == "MCP Gateway" and cfg.branding.timezone == "Europe/Amsterdam"
+    monkeypatch.setenv("BRAND_ORGANIZATION", "Fabrikam")
+    monkeypatch.setenv("BRAND_ACCENT_COLOR", "#123456")
+    cfg = load_config(str(Path(__file__).parent.parent / "config" / "config.yaml"))
+    assert cfg.branding.full_name == "MCP Gateway Fabrikam" and cfg.branding.accent_color == "#123456"
+
+
+# ------------------------------------------------------------------ whitelabel
+def test_branding_in_portal_and_mcp(gw, mock):
+    admin_login(gw, mock)
+    html = gw.get("/admin").text
+    assert "MCP Gateway Contoso" in html and "#0b6e4f" in html
+    assert "name@contoso.example" in html and "Questions? Call the service desk." in html
+    r = gw.post("/mcp/autotask", json=rpc("initialize"), headers=bearer(mock))
+    assert r.json()["result"]["serverInfo"]["name"] == "Autotask (MCP Gateway Contoso)"
+
+
+@pytest.mark.parametrize("branding, error", [
+    ("accent_color: red", "hex color"),
+    ("accent_color: '#123456;}body{x'", "hex color"),
+    ("logo_url: javascript:alert(1)", "logo_url"),
+    ("support_url: http://x", "support_url"),
+    ("timezone: Mars/Olympus", "timezone"),
+    ("colour: '#fff'", "unknown setting"),
+])
+def test_branding_is_validated(branding, error):
+    from mcpgw.config import parse_config
+    base = ("public_base_url: https://gw\nentra: {tenant_id: t, client_id: c, client_secret: s}\n"
+            "storage: {sqlite_path: x, encryption_key: k}\nsession_secret: s\nbranding:\n  ")
+    with pytest.raises(ValueError, match=error):
+        parse_config(base + branding)
+
+
+def test_config_inline_via_environment_variable(monkeypatch, tmp_path):
+    from mcpgw.app import app_from_env
+    key = Fernet.generate_key().decode()
+    yaml_text = ("public_base_url: https://gw\nentra: {tenant_id: t, client_id: c, client_secret: s}\n"
+                 f"storage: {{sqlite_path: '{(tmp_path / 'g.db').as_posix()}', encryption_key: '{key}'}}\n"
+                 "session_secret: s\nbranding: {organization: Fabrikam}\n")
+    monkeypatch.setenv("MCPGW_CONFIG_YAML", yaml_text)
+    monkeypatch.setenv("MCPGW_CONFIG", "/does/not/exist.yaml")
+    app = app_from_env()
+    assert app.state.ctx.cfg.branding.organization == "Fabrikam"

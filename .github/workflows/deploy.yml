@@ -1,7 +1,7 @@
-name: Uitrol
+name: Deploy
 
-# main      -> image bouwen, uitrollen naar STAGING
-# tag v*    -> dezelfde image (van die commit) uitrollen naar PRODUCTIE (na goedkeuring)
+# main      -> build image, deploy to STAGING
+# tag v*    -> deploy the same image (from that commit) to PRODUCTION (after approval)
 
 on:
   push:
@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Naam en tag bepalen
+      - name: Determine name and tag
         id: meta
         run: |
           repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${GITHUB_REPOSITORY#*/}"
@@ -44,7 +44,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
-      - name: Bouwen en pushen (main)
+      - name: Build and push (main)
         if: github.ref_type == 'branch'
         uses: docker/build-push-action@v6
         with:
@@ -59,14 +59,14 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Release-tag toevoegen aan bestaande image (tag)
+      - name: Add release tag to existing image (tag)
         if: github.ref_type == 'tag'
         env:
           REPO: ${{ steps.meta.outputs.repository }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           if ! docker buildx imagetools inspect "$REPO:$TAG" > /dev/null 2>&1; then
-            echo "::error::Image $REPO:$TAG bestaat niet. Tag alleen commits die al via main naar staging zijn gegaan."
+            echo "::error::Image $REPO:$TAG does not exist. Only tag commits that have already gone to staging via main."
             exit 1
           fi
           docker buildx imagetools create -t "$REPO:${GITHUB_REF_NAME}" -t "$REPO:production" "$REPO:$TAG"
@@ -86,7 +86,7 @@ jobs:
       id-token: write
 
   production:
-    name: Productie
+    name: Production
     if: github.ref_type == 'tag'
     needs: image
     uses: ./.github/workflows/deploy-environment.yml

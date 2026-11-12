@@ -1,10 +1,10 @@
-## Wat verandert er?
+## What changes?
 
-## Getest
-- [ ] `pytest` en `ruff check .` slagen
-- [ ] Na merge gecontroleerd op staging (`/health` en een Copilot-verzoek)
+## Tested
+- [ ] `pytest` and `ruff check .` pass
+- [ ] Verified on staging after merge (`/health` and a Copilot request)
 
-## Raakt het configuratie of infrastructuur?
+## Does it affect configuration or infrastructure?
 - [ ] `config/config.yaml`
 - [ ] `infra/` (Bicep)
-- [ ] Nieuwe geheimen in Key Vault nodig
+- [ ] New secrets needed in Key Vault

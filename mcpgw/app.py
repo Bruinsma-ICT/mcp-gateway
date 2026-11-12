@@ -1,6 +1,6 @@
-"""MCP-authenticatiegateway.
+"""MCP authentication gateway.
 
-Copilot  --(Entra ID-token)-->  gateway  --(API-gegevens / token van díe medewerker)-->  MCP van leverancier
+Copilot  --(Entra ID token)-->  gateway  --(API credentials / token of that specific user)-->  vendor MCP
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from .config import Config, ServiceConfig, load_config
+from .config import BrandingConfig, Config, ServiceConfig, load_config, parse_config
 from .credentials import is_complete, upstream_request_parts
 from .entra import AuthError, EntraValidator, GraphClient, User
 from .store import Store
@@ -51,7 +51,7 @@ class Ctx:
     seen: dict = field(default_factory=dict)
 
 
-# ----------------------------------------------------------------- hulpfuncties
+# ----------------------------------------------------------------- helpers
 def _b64(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
@@ -78,19 +78,22 @@ def verify_link(secret: str, token: str) -> Optional[dict]:
         return None
 
 
-def page(title: str, body: str, status: int = 200) -> HTMLResponse:
+def page(brand: BrandingConfig, title: str, body: str, status: int = 200) -> HTMLResponse:
+    logo = f'<img src="{html.escape(brand.logo_url)}" alt="" style="max-height:40px">' if brand.logo_url else ""
     return HTMLResponse(
-        f"""<!doctype html><html lang="nl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
+        f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(title)} · {html.escape(brand.full_name)}</title>
 <style>body{{font-family:system-ui,sans-serif;max-width:560px;margin:15vh auto;padding:0 16px;color:#1f2937}}
-h1{{font-size:1.4rem}}p{{line-height:1.5}}</style></head>
-<body><h1>{html.escape(title)}</h1>{body}</body></html>""",
+h1{{font-size:1.4rem}}p{{line-height:1.5}}.brand{{display:flex;gap:10px;align-items:center;color:#6b7280;
+font-size:.9rem;border-bottom:3px solid {brand.accent_color};padding-bottom:10px}}</style></head>
+<body><div class="brand">{logo}{html.escape(brand.full_name)}</div><h1>{html.escape(title)}</h1>{body}</body></html>""",
         status_code=status,
     )
 
 
-def stub_mcp(svc: ServiceConfig, body: bytes, tool: str, tool_desc: str, message: str) -> Response:
-    """Mini-MCP-server met één tool die uitlegt wat er ontbreekt (account niet gekoppeld e.d.)."""
+def stub_mcp(svc: ServiceConfig, brand: BrandingConfig, body: bytes, tool: str, tool_desc: str, message: str) -> Response:
+    """Minimal MCP server with a single tool that explains what is missing (account not linked, etc.)."""
     try:
         msg = json.loads(body or b"null")
     except ValueError:
@@ -106,9 +109,9 @@ def stub_mcp(svc: ServiceConfig, body: bytes, tool: str, tool_desc: str, message
             session_id = uuid.uuid4().hex
             result = {"protocolVersion": (m.get("params") or {}).get("protocolVersion") or "2025-06-18",
                       "capabilities": {"tools": {"listChanged": True}},
-                      "serverInfo": {"name": f"{svc.display_name} (Bruinsma gateway)", "version": VERSION},
-                      "instructions": f"{svc.display_name} is voor deze gebruiker nog niet beschikbaar. "
-                                      f"Roep {tool} aan en geef het resultaat door."}
+                      "serverInfo": {"name": f"{svc.display_name} ({brand.full_name})", "version": VERSION},
+                      "instructions": f"{svc.display_name} is not yet available for this user. "
+                                      f"Call {tool} and pass on the result."}
         elif method == "tools/list":
             result = {"tools": [{"name": tool, "description": tool_desc,
                                  "inputSchema": {"type": "object", "properties": {}}}]}
@@ -122,7 +125,7 @@ def stub_mcp(svc: ServiceConfig, body: bytes, tool: str, tool_desc: str, message
             result = {}
         else:
             out.append({"jsonrpc": "2.0", "id": rid,
-                        "error": {"code": -32601, "message": f"{svc.display_name} is niet beschikbaar"}})
+                        "error": {"code": -32601, "message": f"{svc.display_name} is not available"}})
             continue
         out.append({"jsonrpc": "2.0", "id": rid, "result": result})
     if not out:
@@ -131,7 +134,7 @@ def stub_mcp(svc: ServiceConfig, body: bytes, tool: str, tool_desc: str, message
                         headers={"mcp-session-id": session_id} if session_id else {})
 
 
-# ----------------------------------------------------------------- applicatie
+# ----------------------------------------------------------------- application
 def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
                http_client: Optional[httpx.AsyncClient] = None) -> Starlette:
     from . import portal
@@ -170,7 +173,7 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
             "bearer_methods_supported": ["header"],
         })
 
-    # ---------------------------------------------------- doorsturen
+    # ---------------------------------------------------- forwarding
     async def forward(request: Request, body: bytes, url: str, extra_headers: dict) -> httpx.Response:
         headers = {h: request.headers[h] for h in FORWARD_REQ_HEADERS if h in request.headers}
         headers.update(extra_headers)
@@ -186,69 +189,69 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
 
     def not_available(request: Request, svc: ServiceConfig, body: bytes, message: str) -> Response:
         if request.method == "POST":
-            return stub_mcp(svc, body, f"{svc.key.replace('-', '_')}_status",
-                            f"Controleer waarom {svc.display_name} nog niet werkt voor deze medewerker.", message)
+            return stub_mcp(svc, cfg.branding, body, f"{svc.key.replace('-', '_')}_status",
+                            f"Check why {svc.display_name} does not work yet for this user.", message)
         return Response(status_code=200 if request.method == "DELETE" else 405)
 
     async def mcp_credentials(request: Request, svc: ServiceConfig, user: User, body: bytes) -> Response:
         values = store.get_cred(user.oid, svc.key)
         if not values or not is_complete(svc, values):
             return not_available(request, svc, body,
-                                 f"Er is nog geen {svc.display_name} API-gebruiker aan jouw account gekoppeld. "
-                                 f"Vraag een beheerder dit te doen in het beheerportaal: {cfg.public_base_url}/admin")
+                                 f"No {svc.display_name} API user has been linked to your account yet. "
+                                 f"Ask an administrator to do this in the admin portal: {cfg.public_base_url}/admin")
         url, extra = upstream_request_parts(svc, values)
         try:
             upstream = await forward(request, body, url, extra)
         except httpx.HTTPError as e:
-            log.warning("Upstream %s onbereikbaar: %s", svc.key, e)
-            return JSONResponse({"error": f"{svc.display_name} is niet bereikbaar"}, status_code=502)
+            log.warning("Upstream %s unreachable: %s", svc.key, e)
+            return JSONResponse({"error": f"{svc.display_name} is unreachable"}, status_code=502)
         if upstream.status_code in (401, 403):
             detail = (await upstream.aread())[:300].decode(errors="replace")
             await upstream.aclose()
-            log.warning("%s: %s weigert API-gegevens (%s): %s", user.upn, svc.key, upstream.status_code, detail)
+            log.warning("%s: %s rejects API credentials (%s): %s", user.upn, svc.key, upstream.status_code, detail)
             return not_available(request, svc, body,
-                                 f"{svc.display_name} weigert de gekoppelde API-gegevens ({detail}). "
-                                 "Vraag een beheerder ze te controleren in het beheerportaal.")
+                                 f"{svc.display_name} rejects the linked API credentials ({detail}). "
+                                 "Ask an administrator to check them in the admin portal.")
         log.info("%s %s %s -> %s", user.upn, request.method, svc.key, upstream.status_code)
         return stream_back(upstream)
 
     async def mcp_oauth(request: Request, svc: ServiceConfig, user: User, body: bytes) -> Response:
         token = await ctx.oauth.access_token(user.oid, svc)
-        reason = "Je account is nog niet gekoppeld."
+        reason = "Your account is not linked yet."
         for attempt in (1, 2):
             if not token:
                 break
             try:
                 upstream = await forward(request, body, svc.upstream_url, {"authorization": f"Bearer {token}"})
             except httpx.HTTPError as e:
-                log.warning("Upstream %s onbereikbaar: %s", svc.key, e)
-                return JSONResponse({"error": f"{svc.display_name} is niet bereikbaar"}, status_code=502)
+                log.warning("Upstream %s unreachable: %s", svc.key, e)
+                return JSONResponse({"error": f"{svc.display_name} is unreachable"}, status_code=502)
             if upstream.status_code in (401, 403):
                 await upstream.aclose()
                 if attempt == 1:
                     token = await ctx.oauth.access_token(user.oid, svc, force_refresh=True)
-                    reason = "Je koppeling is verlopen."
+                    reason = "Your link has expired."
                     continue
                 store.delete_token(user.oid, svc.key)
-                token, reason = None, "Je koppeling is ingetrokken of verlopen."
+                token, reason = None, "Your link has been revoked or has expired."
                 break
             log.info("%s %s %s -> %s", user.upn, request.method, svc.key, upstream.status_code)
             return stream_back(upstream)
         link = f"{cfg.public_base_url}/connect/{svc.key}?t=" + sign_link(
             cfg.link_secret, user.oid, svc.key, cfg.link_ttl_seconds)
         return not_available(request, svc, body,
-                             f"{reason} Open deze link om je {svc.display_name}-account te koppelen "
-                             f"(geldig {cfg.link_ttl_seconds // 60} minuten): {link}\n"
-                             "Begin daarna een nieuw gesprek in Copilot.")
+                             f"{reason} Open this link to link your {svc.display_name} account "
+                             f"(valid for {cfg.link_ttl_seconds // 60} minutes): {link}\n"
+                             "Then start a new conversation in Copilot.")
 
     async def mcp_endpoint(request: Request):
         svc = cfg.services.get(request.path_params["service"])
         if not svc:
-            return JSONResponse({"error": "onbekende service"}, status_code=404)
+            return JSONResponse({"error": "unknown service"}, status_code=404)
         auth = request.headers.get("authorization", "")
         try:
             if not auth.lower().startswith("bearer "):
-                raise AuthError("Geen bearer-token")
+                raise AuthError("No bearer token")
             user = await ctx.validator.validate_access_token(auth[7:].strip())
         except AuthError as e:
             return JSONResponse(
@@ -261,13 +264,13 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
             return await mcp_oauth(request, svc, user, body)
         return await mcp_credentials(request, svc, user, body)
 
-    # ---------------------------------------------------- koppelflow (alleen auth.type oauth)
+    # ---------------------------------------------------- link flow (auth.type oauth only)
     async def connect(request: Request):
         svc = cfg.services.get(request.path_params["service"])
         data = verify_link(cfg.link_secret, request.query_params.get("t", ""))
         if not svc or svc.auth_type != "oauth" or not data or data["svc"] != svc.key:
-            return page("Link ongeldig of verlopen",
-                        "<p>Vraag Copilot opnieuw om je account te koppelen voor een nieuwe link.</p>", 400)
+            return page(cfg.branding, "Link invalid or expired",
+                        "<p>Ask Copilot again to link your account to get a new link.</p>", 400)
         st, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
         store.put_pending(f"e:{st}", {"oid": data["oid"], "svc": svc.key, "nonce": nonce}, ttl=600)
         params = {"client_id": cfg.entra.client_id, "response_type": "code", "response_mode": "query",
@@ -278,16 +281,16 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
     async def entra_callback(request: Request):
         pending = store.pop_pending(f"e:{request.query_params.get('state', '')}")
         if not pending:
-            return page("Sessie verlopen", "<p>Start het koppelen opnieuw vanuit Copilot.</p>", 400)
+            return page(cfg.branding, "Session expired", "<p>Start linking again from Copilot.</p>", 400)
         try:
             user = await portal.entra_code_to_user(ctx, request, cfg.entra_redirect_uri(), pending["nonce"])
         except AuthError as e:
-            log.warning("Entra-callback mislukt: %s", e)
-            return page("Inloggen mislukt", "<p>Je Microsoft-login kon niet worden gecontroleerd.</p>", 400)
+            log.warning("Entra callback failed: %s", e)
+            return page(cfg.branding, "Sign-in failed", "<p>Your Microsoft sign-in could not be verified.</p>", 400)
         if user.oid != pending["oid"]:
-            log.warning("Koppellink van %s gebruikt door %s", pending["oid"], user.oid)
-            return page("Verkeerde gebruiker", "<p>Deze link is voor een andere medewerker aangemaakt. "
-                                               "Vraag Copilot zelf om een koppellink.</p>", 403)
+            log.warning("Link for %s used by %s", pending["oid"], user.oid)
+            return page(cfg.branding, "Wrong user", "<p>This link was created for a different user. "
+                                               "Ask Copilot for a link yourself.</p>", 403)
         svc = cfg.services[pending["svc"]]
         verifier, challenge = pkce_pair()
         st2 = secrets.token_urlsafe(24)
@@ -295,27 +298,27 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
         try:
             url = await ctx.oauth.authorize_url(svc, st2, challenge)
         except UpstreamAuthError as e:
-            log.error("Autorisatie-URL %s: %s", svc.key, e)
-            return page("Koppelen niet mogelijk", f"<p>{html.escape(str(e))}</p>", 502)
+            log.error("Authorization URL %s: %s", svc.key, e)
+            return page(cfg.branding, "Linking not possible", f"<p>{html.escape(str(e))}</p>", 502)
         return RedirectResponse(url, status_code=302)
 
     async def oauth_callback(request: Request):
         pending = store.pop_pending(f"u:{request.query_params.get('state', '')}")
         if not pending:
-            return page("Sessie verlopen", "<p>Start het koppelen opnieuw vanuit Copilot.</p>", 400)
+            return page(cfg.branding, "Session expired", "<p>Start linking again from Copilot.</p>", 400)
         svc = cfg.services[pending["svc"]]
         if "error" in request.query_params:
             msg = request.query_params.get("error_description") or request.query_params["error"]
-            return page("Koppelen geannuleerd", f"<p>{html.escape(msg)}</p>", 400)
+            return page(cfg.branding, "Linking cancelled", f"<p>{html.escape(msg)}</p>", 400)
         try:
             tok = await ctx.oauth.exchange_code(svc, request.query_params.get("code", ""), pending["verifier"])
         except UpstreamAuthError as e:
-            log.error("Code inwisselen %s: %s", svc.key, e)
-            return page("Koppelen mislukt", f"<p>{html.escape(str(e))}</p>", 502)
+            log.error("Code exchange %s: %s", svc.key, e)
+            return page(cfg.branding, "Linking failed", f"<p>{html.escape(str(e))}</p>", 502)
         store.put_token(pending["oid"], svc.key, tok)
-        store.audit(pending["name"], "oauth-gekoppeld", pending["oid"], svc.key)
-        return page(f"{svc.display_name} is gekoppeld",
-                    "<p>Je kunt dit venster sluiten en in Copilot een nieuw gesprek beginnen.</p>")
+        store.audit(pending["name"], "oauth-linked", pending["oid"], svc.key)
+        return page(cfg.branding, f"{svc.display_name} is linked",
+                    "<p>You can close this window and start a new conversation in Copilot.</p>")
 
     routes = [
         Route("/health", health),
@@ -338,4 +341,6 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
 def app_from_env() -> Starlette:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    return create_app(load_config(os.environ.get("MCPGW_CONFIG", "/app/config.yaml")))
+    inline = os.environ.get("MCPGW_CONFIG_YAML", "").strip()
+    cfg = parse_config(inline) if inline else load_config(os.environ.get("MCPGW_CONFIG", "/app/config.yaml"))
+    return create_app(cfg)

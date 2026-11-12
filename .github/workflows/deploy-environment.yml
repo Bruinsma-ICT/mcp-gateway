@@ -1,4 +1,4 @@
-name: Uitrollen naar omgeving
+name: Deploy to environment
 
 on:
   workflow_call:
@@ -21,7 +21,7 @@ jobs:
   deploy:
     name: ${{ inputs.environment }}
     runs-on: ubuntu-latest
-    # GitHub Environment: hier staan de variabelen per omgeving en (voor productie) de verplichte goedkeuring
+    # GitHub Environment: holds the per-environment variables and (for production) the required approval
     environment:
       name: ${{ inputs.environment }}
       url: ${{ steps.deploy.outputs.url }}
@@ -31,14 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Inloggen bij Azure (OIDC, geen wachtwoorden)
+      - name: Log in to Azure (OIDC, no passwords)
         uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Infrastructuur en app uitrollen
+      - name: Deploy infrastructure and app
         id: deploy
         env:
           IMAGE_REPOSITORY: ${{ inputs.repository }}
@@ -55,9 +55,9 @@ jobs:
             --parameters "infra/${ENV_NAME}.bicepparam" \
             --query properties.outputs.appUrl.value -o tsv)
           echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "Uitgerold: $url ($IMAGE_TAG)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployed: $url ($IMAGE_TAG)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Rooktest
+      - name: Smoke test
         env:
           URL: ${{ steps.deploy.outputs.url }}
           EXPECTED: ${{ inputs.tag }}
@@ -67,7 +67,7 @@ jobs:
             if echo "$body" | grep -q "\"version\":\"$EXPECTED\""; then
               echo "OK: $body"; exit 0
             fi
-            echo "Wachten op nieuwe revisie ($i/30)…"; sleep 10
+            echo "Waiting for new revision ($i/30)…"; sleep 10
           done
-          echo "::error::$URL/health geeft niet versie $EXPECTED: $body"
+          echo "::error::$URL/health does not report version $EXPECTED: $body"
           exit 1

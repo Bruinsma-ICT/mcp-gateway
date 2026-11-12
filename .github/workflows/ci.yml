@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   test:
-    name: Lint en tests
+    name: Lint and tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +19,7 @@ jobs:
           python-version: "3.13"
           cache: pip
 
-      - name: Afhankelijkheden
+      - name: Install dependencies
         run: pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Ruff
@@ -29,11 +29,11 @@ jobs:
         run: pytest
 
   infra:
-    name: Bicep valideren
+    name: Validate Bicep
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Bicep build en lint
+      - name: Bicep build and lint
         run: |
           az bicep install
           az bicep build --file infra/main.bicep --stdout > /dev/null
@@ -41,7 +41,7 @@ jobs:
           for p in infra/*.bicepparam; do az bicep build-params --file "$p" --stdout > /dev/null; done
 
   docker:
-    name: Image bouwen (zonder push)
+    name: Build image (no push)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

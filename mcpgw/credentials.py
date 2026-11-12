@@ -1,9 +1,9 @@
-"""API-gegevens van een medewerker omzetten naar headers/queryparameters voor de leverancier.
+"""Turn a user's API credentials into headers/query parameters for the vendor.
 
-Templates in de config:
-  "{username}"                 -> waarde van veld 'username'
+Templates in the config:
+  "{username}"                 -> value of field 'username'
   "Basic {basic:user:secret}"  -> base64("user:secret")
-  "{b64:token}"                -> base64(waarde)
+  "{b64:token}"                -> base64(value)
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def render(template: str, values: dict[str, str]) -> str:
 
 
 def upstream_request_parts(svc: ServiceConfig, values: dict[str, str]) -> tuple[str, dict[str, str]]:
-    """(url, headers) met de API-gegevens erin verwerkt."""
+    """(url, headers) with the API credentials filled in."""
     headers = {h: render(t, values) for h, t in svc.headers.items()}
     url = svc.upstream_url
     if svc.query:
@@ -39,7 +39,7 @@ def upstream_request_parts(svc: ServiceConfig, values: dict[str, str]) -> tuple[
         url = urlunsplit((p.scheme, p.netloc, p.path, urlencode(q), p.fragment))
     for v in headers.values():
         if "\r" in v or "\n" in v:
-            raise ValueError("Ongeldig teken in API-gegevens")
+            raise ValueError("Invalid character in API credentials")
     return url, headers
 
 

@@ -1,4 +1,4 @@
-"""Beheerportaal: per medewerker de juiste API-gebruiker per service koppelen."""
+"""Admin portal: link the right API user per service for each user."""
 from __future__ import annotations
 
 import json
@@ -24,25 +24,29 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mcpgw.portal")
 
-try:
-    from zoneinfo import ZoneInfo
-    _TZ = ZoneInfo("Europe/Amsterdam")
-except Exception:  # noqa: BLE001
-    _TZ = timezone.utc
+def _tz(name: str):
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:  # noqa: BLE001
+        return timezone.utc
 
 
-def _fmt_ts(ts) -> str:
+def _fmt_ts(ts, tz=timezone.utc) -> str:
     if not ts:
         return "—"
-    return datetime.fromtimestamp(ts, _TZ).strftime("%d-%m-%Y %H:%M")
+    return datetime.fromtimestamp(ts, tz).strftime("%d-%m-%Y %H:%M")
 
 
 _env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
                    autoescape=select_autoescape(["html"]))
-_env.filters["ts"] = _fmt_ts
 
 
 def render(request: Request, name: str, status: int = 200, **kw) -> HTMLResponse:
+    brand = request.app.state.ctx.cfg.branding
+    tz = _tz(brand.timezone)
+    kw["brand"] = brand
+    kw["ts"] = lambda v: _fmt_ts(v, tz)
     kw.setdefault("admin", request.session.get("admin"))
     kw.setdefault("csrf", request.session.get("csrf", ""))
     kw["flash"] = request.session.pop("flash", None)
@@ -62,12 +66,12 @@ async def entra_code_to_user(ctx: "Ctx", request: Request, redirect_uri: str, no
         r.raise_for_status()
         id_token = r.json()["id_token"]
     except (httpx.HTTPError, KeyError, ValueError) as e:
-        raise AuthError(f"Code inwisselen mislukt: {e}") from e
+        raise AuthError(f"Code exchange failed: {e}") from e
     return await ctx.validator.validate_id_token(id_token, nonce)
 
 
 async def test_connection(ctx: "Ctx", svc, values: dict) -> tuple[bool, str]:
-    """initialize + tools/list bij de leverancier met deze API-gegevens."""
+    """initialize + tools/list at the vendor with these API credentials."""
     url, extra = upstream_request_parts(svc, values)
     base = {"content-type": "application/json", "accept": "application/json, text/event-stream",
             "mcp-protocol-version": "2025-06-18", **extra}
@@ -83,7 +87,7 @@ async def test_connection(ctx: "Ctx", svc, values: dict) -> tuple[bool, str]:
     try:
         init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "bruinsma-gateway-test", "version": "1"}}}
+            "clientInfo": {"name": f"{ctx.cfg.branding.slug}-test", "version": "1"}}}
         r = await ctx.http.post(url, json=init, headers=base)
         if r.status_code != 200:
             return False, f"HTTP {r.status_code}: {r.text[:300]}"
@@ -96,16 +100,16 @@ async def test_connection(ctx: "Ctx", svc, values: dict) -> tuple[bool, str]:
         data = parse(r2) if r2.status_code == 200 else {}
         if "error" in data or r2.status_code != 200:
             err = data.get("error", {}).get("message") or f"HTTP {r2.status_code}: {r2.text[:200]}"
-            return False, f"Verbonden met {info.get('name', '?')}, maar tools/list faalt: {err}"
+            return False, f"Connected to {info.get('name', '?')}, but tools/list fails: {err}"
         n = len(data.get("result", {}).get("tools", []))
         if h.get("mcp-session-id"):
             try:
                 await ctx.http.delete(url, headers=h)
             except httpx.HTTPError:
                 pass
-        return True, f"Verbonden met {info.get('name', svc.display_name)}: {n} tools beschikbaar."
+        return True, f"Connected to {info.get('name', svc.display_name)}: {n} tools available."
     except (httpx.HTTPError, ValueError) as e:
-        return False, f"Geen verbinding: {e}"
+        return False, f"No connection: {e}"
 
 
 def routes(ctx: "Ctx") -> list[Route]:
@@ -124,8 +128,8 @@ def routes(ctx: "Ctx") -> list[Route]:
             if request.method == "POST":
                 form = await request.form()
                 if not secrets.compare_digest(str(form.get("csrf", "")), request.session.get("csrf", "-")):
-                    return render(request, "message.html", 400, title="Ongeldig verzoek",
-                                  text="Het formulier is verlopen. Ga terug en probeer het opnieuw.")
+                    return render(request, "message.html", 400, title="Invalid request",
+                                  text="The form has expired. Go back and try again.")
                 request.state.form = form
             return await handler(request, admin)
         return wrapped
@@ -133,7 +137,7 @@ def routes(ctx: "Ctx") -> list[Route]:
     def flash(request: Request, kind: str, text: str):
         request.session["flash"] = {"kind": kind, "text": text}
 
-    # ------------------------------------------------ inloggen
+    # ------------------------------------------------ sign-in
     async def login(request: Request):
         state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
         nxt = request.query_params.get("next", "/admin")
@@ -147,33 +151,33 @@ def routes(ctx: "Ctx") -> list[Route]:
     async def callback(request: Request):
         pending = request.session.pop("login", None)
         if not pending or not secrets.compare_digest(request.query_params.get("state", ""), pending["state"]):
-            return render(request, "message.html", 400, title="Sessie verlopen",
-                          text="Inloggen is verlopen. Probeer het opnieuw.", link="/admin/login")
+            return render(request, "message.html", 400, title="Session expired",
+                          text="Sign-in has expired. Please try again.", link="/admin/login")
         try:
             user = await entra_code_to_user(ctx, request, cfg.admin_redirect_uri(), pending["nonce"])
         except AuthError as e:
-            log.warning("Beheerlogin mislukt: %s", e)
-            return render(request, "message.html", 400, title="Inloggen mislukt",
-                          text="Je Microsoft-login kon niet worden gecontroleerd.", link="/admin/login")
+            log.warning("Admin sign-in failed: %s", e)
+            return render(request, "message.html", 400, title="Sign-in failed",
+                          text="Your Microsoft sign-in could not be verified.", link="/admin/login")
         if cfg.entra.admin_role not in user.roles:
-            log.warning("Geen beheerrechten: %s", user.upn)
-            store.audit(user.upn, "toegang-geweigerd")
-            return render(request, "message.html", 403, title="Geen toegang",
-                          text=f"Je account heeft de app-rol '{cfg.entra.admin_role}' niet. "
-                               "Vraag een Entra-beheerder om je deze rol te geven.")
+            log.warning("No admin rights: %s", user.upn)
+            store.audit(user.upn, "access-denied")
+            return render(request, "message.html", 403, title="Access denied",
+                          text=f"Your account does not have the app role '{cfg.entra.admin_role}'. "
+                               "Ask an Entra administrator to assign this role to you.")
         request.session.clear()
         request.session["admin"] = {"oid": user.oid, "upn": user.upn, "name": user.name,
                                     "exp": time.time() + 8 * 3600}
         request.session["csrf"] = secrets.token_urlsafe(32)
-        store.audit(user.upn, "ingelogd")
+        store.audit(user.upn, "signed-in")
         return RedirectResponse(pending["next"], status_code=302)
 
     async def logout(request: Request):
         request.session.clear()
-        return render(request, "message.html", title="Uitgelogd", text="Je bent uitgelogd.",
+        return render(request, "message.html", title="Signed out", text="You have been signed out.",
                       link="/admin/login", admin=None)
 
-    # ------------------------------------------------ overzicht
+    # ------------------------------------------------ overview
     async def overview(request: Request, admin):
         users = store.list_users()
         creds, tokens = store.cred_status(), store.token_status()
@@ -191,28 +195,28 @@ def routes(ctx: "Ctx") -> list[Route]:
     async def add_user(request: Request, admin):
         upn = str(request.state.form.get("upn", "")).strip()
         if "@" not in upn:
-            flash(request, "error", "Vul een geldig e-mailadres in.")
+            flash(request, "error", "Enter a valid email address.")
             return RedirectResponse("/admin", status_code=303)
         try:
             found = await ctx.graph.find_user(upn)
         except (AuthError, httpx.HTTPError) as e:
-            flash(request, "error", f"Opzoeken in Entra ID mislukt: {e}")
+            flash(request, "error", f"Lookup in Entra ID failed: {e}")
             return RedirectResponse("/admin", status_code=303)
         if not found:
-            flash(request, "error", f"{upn} bestaat niet in Entra ID.")
+            flash(request, "error", f"{upn} does not exist in Entra ID.")
             return RedirectResponse("/admin", status_code=303)
         store.upsert_user(found["oid"], found["upn"], found["name"])
-        store.audit(admin["upn"], "medewerker-toegevoegd", found["upn"])
+        store.audit(admin["upn"], "user-added", found["upn"])
         return RedirectResponse(f"/admin/users/{found['oid']}", status_code=303)
 
-    # ------------------------------------------------ medewerker
+    # ------------------------------------------------ user
     def load_user(oid: str):
         return store.get_user(oid)
 
     async def user_page(request: Request, admin):
         u = load_user(request.path_params["oid"])
         if not u:
-            return render(request, "message.html", 404, title="Niet gevonden", text="Onbekende medewerker.", link="/admin")
+            return render(request, "message.html", 404, title="Not found", text="Unknown user.", link="/admin")
         cards = []
         creds = store.cred_status()
         for key, svc in cfg.services.items():
@@ -244,7 +248,7 @@ def routes(ctx: "Ctx") -> list[Route]:
                 changed.append(f.name)
             values[f.name] = v
         if not is_complete(svc, values):
-            flash(request, "error", f"{svc.display_name}: vul alle velden in.")
+            flash(request, "error", f"{svc.display_name}: fill in all fields.")
             return RedirectResponse(f"/admin/users/{oid}#{key}", status_code=303)
         try:
             upstream_request_parts(svc, values)
@@ -252,11 +256,11 @@ def routes(ctx: "Ctx") -> list[Route]:
             flash(request, "error", str(e))
             return RedirectResponse(f"/admin/users/{oid}#{key}", status_code=303)
         store.put_cred(oid, key, values, admin["upn"])
-        store.audit(admin["upn"], "api-gegevens-opgeslagen", u["upn"], key, ", ".join(changed) or "geen wijziging")
-        msg = f"{svc.display_name} opgeslagen voor {u['name']}."
+        store.audit(admin["upn"], "credentials-saved", u["upn"], key, ", ".join(changed) or "no change")
+        msg = f"{svc.display_name} saved for {u['name']}."
         if form.get("action") == "save_test":
             ok, detail = await test_connection(ctx, svc, values)
-            store.audit(admin["upn"], "verbinding-getest", u["upn"], key, ("OK: " if ok else "FOUT: ") + detail[:200])
+            store.audit(admin["upn"], "connection-tested", u["upn"], key, ("OK: " if ok else "ERROR: ") + detail[:200])
             request.session["test"] = {"service": key, "ok": ok, "text": detail}
         flash(request, "ok", msg)
         return RedirectResponse(f"/admin/users/{oid}#{key}", status_code=303)
@@ -266,10 +270,10 @@ def routes(ctx: "Ctx") -> list[Route]:
         u, svc = load_user(oid), cfg.services.get(key)
         values = store.get_cred(oid, key) if u and svc else None
         if not values:
-            flash(request, "error", "Nog geen API-gegevens opgeslagen.")
+            flash(request, "error", "No API credentials saved yet.")
             return RedirectResponse(f"/admin/users/{oid}", status_code=303)
         ok, detail = await test_connection(ctx, svc, values)
-        store.audit(admin["upn"], "verbinding-getest", u["upn"], key, ("OK: " if ok else "FOUT: ") + detail[:200])
+        store.audit(admin["upn"], "connection-tested", u["upn"], key, ("OK: " if ok else "ERROR: ") + detail[:200])
         request.session["test"] = {"service": key, "ok": ok, "text": detail}
         return RedirectResponse(f"/admin/users/{oid}#{key}", status_code=303)
 
@@ -279,16 +283,16 @@ def routes(ctx: "Ctx") -> list[Route]:
         if u and svc:
             store.delete_cred(oid, key)
             store.delete_token(oid, key)
-            store.audit(admin["upn"], "ontkoppeld", u["upn"], key)
-            flash(request, "ok", f"{svc.display_name} ontkoppeld voor {u['name']}.")
+            store.audit(admin["upn"], "unlinked", u["upn"], key)
+            flash(request, "ok", f"{svc.display_name} unlinked for {u['name']}.")
         return RedirectResponse(f"/admin/users/{oid}", status_code=303)
 
     async def delete_user(request: Request, admin):
         u = load_user(request.path_params["oid"])
         if u:
             store.delete_user(u["oid"])
-            store.audit(admin["upn"], "medewerker-verwijderd", u["upn"])
-            flash(request, "ok", f"{u['name']} en alle gekoppelde API-gegevens zijn verwijderd.")
+            store.audit(admin["upn"], "user-deleted", u["upn"])
+            flash(request, "ok", f"{u['name']} and all linked API credentials have been deleted.")
         return RedirectResponse("/admin", status_code=303)
 
     async def audit(request: Request, admin):

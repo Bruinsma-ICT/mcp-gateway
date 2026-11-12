@@ -1,16 +1,16 @@
-# Configuratie MCP-gateway (zelfde bestand voor staging en productie).
-# ${VAR} wordt vervangen door een omgevingsvariabele; die zet infra/main.bicep per omgeving.
-# Geheimen staan NOOIT in dit bestand maar in Azure Key Vault.
+# MCP gateway configuration (same file for staging and production).
+# ${VAR} is replaced by an environment variable; infra/main.bicep sets these per environment.
+# Secrets are NEVER stored in this file but in Azure Key Vault.
 
-public_base_url: ${PUBLIC_BASE_URL}       # extern adres per omgeving, zonder / aan het eind
+public_base_url: ${PUBLIC_BASE_URL}       # public URL per environment, without a trailing /
 
 entra:
   tenant_id: ${ENTRA_TENANT_ID}
-  client_id: ${ENTRA_CLIENT_ID}            # app-registratie "MCP Gateway"
+  client_id: ${ENTRA_CLIENT_ID}            # app registration "MCP Gateway"
   client_secret: ${ENTRA_CLIENT_SECRET}
-  required_scope: mcp.access               # scope uit "Expose an API"
-  admin_role: Gateway.Admin                # app-rol voor het beheerportaal
-  # user_role: Gateway.User                # optioneel: alleen medewerkers met deze rol mogen Copilot-verzoeken doen
+  required_scope: mcp.access               # scope from "Expose an API"
+  admin_role: Gateway.Admin                # app role for the admin portal
+  # user_role: Gateway.User                # optional: only users with this role may make Copilot requests
 
 storage:
   sqlite_path: ${SQLITE_PATH:-/data/gateway.db}   # persistent volume (Azure Files)
@@ -19,16 +19,31 @@ storage:
 session_secret: ${SESSION_SECRET}
 
 # ---------------------------------------------------------------------------
-# Diensten. Copilot verbindt met  <public_base_url>/mcp/<naam>
+# Branding (whitelabel). Everything is optional; configure per environment via
+# appSettings in infra/<environment>.bicepparam. See docs/whitelabel.md.
+# ---------------------------------------------------------------------------
+branding:
+  product_name: ${BRAND_PRODUCT_NAME:-MCP Gateway}
+  organization: ${BRAND_ORGANIZATION:-}            # e.g. "Contoso"
+  logo_url: ${BRAND_LOGO_URL:-}                    # https://... (or data:image/...)
+  accent_color: ${BRAND_ACCENT_COLOR:-#1f5fbf}
+  accent_color_dark: ${BRAND_ACCENT_COLOR_DARK:-#6aa0ff}
+  email_placeholder: ${BRAND_EMAIL_PLACEHOLDER:-name@organization.com}
+  support_text: ${BRAND_SUPPORT_TEXT:-}
+  support_url: ${BRAND_SUPPORT_URL:-}              # https://... or mailto:...
+  timezone: ${BRAND_TIMEZONE:-Europe/Amsterdam}
+
+# ---------------------------------------------------------------------------
+# Services. Copilot connects to  <public_base_url>/mcp/<name>
 #
-# auth.type: credentials  -> beheerder koppelt per medewerker API-gegevens in /admin
-#   fields:  de velden die het portaal per medewerker toont
-#   headers: welke HTTP-headers de gateway meestuurt; {veld} wordt vervangen
-#            "Basic {basic:veld1:veld2}" maakt een Basic-auth-header
-#   query:   idem voor queryparameters (als de leverancier dat zo wil)
+# auth.type: credentials  -> an admin links API credentials per user in /admin
+#   fields:  the fields the portal shows per user
+#   headers: which HTTP headers the gateway sends; {field} is replaced
+#            "Basic {basic:field1:field2}" builds a Basic auth header
+#   query:   same for query parameters (if the vendor requires that)
 #
-# LET OP: de headernamen hieronder zijn voorbeelden. Neem de exacte namen over
-# uit de connectorinstellingen in Claude (Instellingen -> Connectors -> de MCP).
+# NOTE: the header names below are examples. Copy the exact names from the
+# connector settings in Claude (Settings -> Connectors -> the MCP).
 # ---------------------------------------------------------------------------
 services:
   autotask:
@@ -38,18 +53,18 @@ services:
       type: credentials
       fields:
         - name: username
-          label: API-gebruikersnaam
-          help: E-mailadres van de API-only resource in Autotask
+          label: API username
+          help: Email address of the API-only resource in Autotask
         - name: secret
           label: Secret
           secret: true
         - name: integration_code
-          label: API Tracking Identifier (integratiecode)
+          label: API Tracking Identifier (integration code)
           secret: true
       headers:
-        UserName: "{username}"                # VUL IN: exacte headernaam
-        Secret: "{secret}"                    # VUL IN
-        ApiIntegrationCode: "{integration_code}"  # VUL IN
+        UserName: "{username}"                # FILL IN: exact header name
+        Secret: "{secret}"                    # FILL IN
+        ApiIntegrationCode: "{integration_code}"  # FILL IN
 
   itglue:
     display_name: IT Glue
@@ -58,10 +73,10 @@ services:
       type: credentials
       fields:
         - name: api_key
-          label: API-sleutel
+          label: API key
           secret: true
       headers:
-        x-api-key: "{api_key}"               # VUL IN: exacte headernaam
+        x-api-key: "{api_key}"               # FILL IN: exact header name
 
   datto-rmm:
     display_name: Datto RMM
@@ -70,18 +85,18 @@ services:
       type: credentials
       fields:
         - name: api_key
-          label: API-key
+          label: API key
         - name: api_secret
-          label: API-secret
+          label: API secret
           secret: true
       headers:
-        x-api-key: "{api_key}"               # VUL IN
-        x-api-secret: "{api_secret}"         # VUL IN
+        x-api-key: "{api_key}"               # FILL IN
+        x-api-secret: "{api_secret}"         # FILL IN
 
-  # Voorbeeld van een MCP die OAuth gebruikt: medewerkers koppelen dan zelf via een link in Copilot.
-  # andere-dienst:
-  #   display_name: Andere dienst
+  # Example of an MCP that uses OAuth: users then connect themselves via a link in Copilot.
+  # other-service:
+  #   display_name: Other service
   #   upstream_url: https://mcp.example.com/mcp
   #   auth:
   #     type: oauth
-  #     oauth: {}       # leeg = automatisch ontdekken + Dynamic Client Registration
+  #     oauth: {}       # empty = automatic discovery + Dynamic Client Registration

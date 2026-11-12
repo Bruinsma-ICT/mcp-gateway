@@ -1,7 +1,7 @@
-"""Beheer vanaf de commandline.
+"""Command-line administration.
 
-  python -m mcpgw.cli genkeys     # sleutels voor TOKEN_ENCRYPTION_KEY en SESSION_SECRET
-  python -m mcpgw.cli list        # welke medewerker heeft welke dienst gekoppeld
+  python -m mcpgw.cli genkeys     # keys for TOKEN_ENCRYPTION_KEY and SESSION_SECRET
+  python -m mcpgw.cli list        # which user has linked which service
 """
 import os
 import secrets

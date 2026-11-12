@@ -1,16 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Auditlog</h1>
-<p class="sub">Laatste 300 beheeracties. API-gegevens zelf worden nooit gelogd.</p>
+<h1>Audit log</h1>
+<p class="sub">Last 300 admin actions. API credentials themselves are never logged.</p>
 <div class="card table-wrap">
 <table>
-  <thead><tr><th>Tijd</th><th>Door</th><th>Actie</th><th>Medewerker</th><th>Dienst</th><th>Details</th></tr></thead>
+  <thead><tr><th>Time</th><th>By</th><th>Action</th><th>User</th><th>Service</th><th>Details</th></tr></thead>
   <tbody>
   {% for i in items %}
-    <tr><td class="small">{{ i.ts|ts }}</td><td class="small">{{ i.actor }}</td><td>{{ i.action }}</td>
+    <tr><td class="small">{{ ts(i.ts) }}</td><td class="small">{{ i.actor }}</td><td>{{ i.action }}</td>
         <td class="small">{{ i.target }}</td><td>{{ i.service }}</td><td class="small muted">{{ i.detail }}</td></tr>
   {% else %}
-    <tr><td colspan="6" class="muted">Nog geen acties.</td></tr>
+    <tr><td colspan="6" class="muted">No actions yet.</td></tr>
   {% endfor %}
   </tbody>
 </table>

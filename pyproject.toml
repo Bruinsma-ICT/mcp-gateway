@@ -1,7 +1,7 @@
 [project]
 name = "mcp-gateway"
 version = "2.0.0"
-description = "Authenticatiegateway om MCP-servers (Autotask, IT Glue, Datto RMM) in Microsoft Copilot te gebruiken, met beheerportaal per medewerker."
+description = "Authentication gateway for using MCP servers (Autotask, IT Glue, Datto RMM) in Microsoft Copilot, with a per-user admin portal."
 requires-python = ">=3.12"
 readme = "README.md"
 

@@ -1,4 +1,4 @@
-// MCP-gateway op Azure Container Apps — één resourcegroep per omgeving (staging / production).
+// MCP gateway on Azure Container Apps — one resource group per environment (staging / production).
 targetScope = 'resourceGroup'
 
 @allowed(['staging', 'production'])
@@ -6,43 +6,64 @@ param environmentName string
 
 param location string = resourceGroup().location
 
-@description('Volledige image zonder tag, bv. ghcr.io/bruinsma/mcp-gateway')
+@description('Short name for all resources (lowercase letters/digits, max. 10 characters), e.g. mcpgw or contosogw.')
+@minLength(2)
+@maxLength(10)
+param namePrefix string = 'mcpgw'
+
+@description('Full image name without tag, e.g. ghcr.io/<owner>/mcp-gateway')
 param imageRepository string
 
-@description('Image-tag (commit-SHA of versie). Leeg = alleen infrastructuur, geen app.')
+@description('Image tag (commit SHA or version). Empty = infrastructure only, no app.')
 param imageTag string = ''
 
-@description('GitHub-gebruiker voor het ophalen van een privé image uit ghcr.io. Leeg = publieke image.')
+@description('GitHub user for pulling a private image from ghcr.io. Empty = public image.')
 param ghcrUsername string = ''
 
-@description('Extern adres van de gateway, zonder / aan het eind. Leeg = standaard Container Apps-adres.')
+@description('Public URL of the gateway, without a trailing /. Empty = default Container Apps URL.')
 param publicBaseUrl string = ''
 
 param entraTenantId string
 param entraClientId string
 
-param autotaskMcpUrl string = 'https://mcp19.autotask.net/mcp'
-param itglueMcpUrl string
-param dattoRmmMcpUrl string
+@description('Additional environment variables for the app (non-secret): MCP URLs, BRAND_* branding, etc. See docs/whitelabel.md.')
+param appSettings object = {}
 
-@description('Object-ID\'s (gebruikers/groepen) die geheimen in Key Vault mogen beheren.')
+@description('Full gateway configuration (YAML) that replaces the config in the image. Empty = config/config.yaml from the image.')
+@secure()
+param gatewayConfigYaml string = ''
+
+@description('Object IDs (users/groups) allowed to manage secrets in Key Vault.')
 param keyVaultAdminObjectIds array = []
 
 param logLevel string = 'INFO'
 
-@description('Eigen domein, bv. mcp-gateway.bruinsmakantoor.nl. Leeg = geen. Zie docs/uitrol.md.')
+@description('Custom domain, e.g. mcp-gateway.contoso.com. Empty = none. See docs/deployment.md.')
 param customDomain string = ''
 
-@description('Resource-ID van het (managed) certificaat voor customDomain.')
+@description('Resource ID of the (managed) certificate for customDomain.')
 param customDomainCertificateId string = ''
 
 var short = environmentName == 'production' ? 'prd' : 'stg'
 var suffix = take(uniqueString(resourceGroup().id), 6)
-var appName = 'mcpgw-${short}'
+var appName = '${toLower(namePrefix)}-${short}'
 var deployApp = !empty(imageTag)
 var tags = { app: 'mcp-gateway', environment: environmentName }
+// Bicep sets these names itself; appSettings cannot override them.
+var reservedEnv = [
+  'APP_VERSION'
+  'LOG_LEVEL'
+  'PUBLIC_BASE_URL'
+  'ENTRA_TENANT_ID'
+  'ENTRA_CLIENT_ID'
+  'ENTRA_CLIENT_SECRET'
+  'TOKEN_ENCRYPTION_KEY'
+  'SESSION_SECRET'
+  'MCPGW_CONFIG_YAML'
+]
+var customEnv = [for s in items(appSettings): { name: s.key, value: string(s.value) }]
 
-// Ingebouwde rollen
+// Built-in roles
 var kvSecretsUser = '4633458b-17de-408a-b874-0445c86b69e6'
 var kvSecretsOfficer = 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
 
@@ -96,7 +117,7 @@ resource kvAdmins 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for oi
 }]
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
-  name: take('stmcpgw${short}${uniqueString(resourceGroup().id)}', 24)
+  name: take('st${replace(toLower(namePrefix), '-', '')}${short}${uniqueString(resourceGroup().id)}', 24)
   location: location
   tags: tags
   sku: { name: environmentName == 'production' ? 'Standard_ZRS' : 'Standard_LRS' }
@@ -105,7 +126,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     minimumTlsVersion: 'TLS1_2'
     allowBlobPublicAccess: false
     supportsHttpsTrafficOnly: true
-    allowSharedKeyAccess: true // vereist voor Azure Files-koppeling in Container Apps
+    allowSharedKeyAccess: true // required for the Azure Files mount in Container Apps
   }
 }
 
@@ -158,6 +179,9 @@ var kvSecrets = [
   { name: 'token-encryption-key', keyVaultUrl: '${kv.properties.vaultUri}secrets/token-encryption-key', identity: identity.id }
   { name: 'session-secret', keyVaultUrl: '${kv.properties.vaultUri}secrets/session-secret', identity: identity.id }
 ]
+var configSecret = [
+  { name: 'gateway-config', value: gatewayConfigYaml }
+]
 var ghcrSecret = [
   { name: 'ghcr-token', keyVaultUrl: '${kv.properties.vaultUri}secrets/ghcr-pull-token', identity: identity.id }
 ]
@@ -180,7 +204,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
         targetPort: 8080
         transport: 'auto'
         allowInsecure: false
-        // Staat het domein niet in Bicep, dan haalt elke uitrol de koppeling weer weg.
+        // If the domain is not in Bicep, every deployment removes the binding again.
         customDomains: empty(customDomain) ? [] : [
           {
             name: customDomain
@@ -189,7 +213,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           }
         ]
       }
-      secrets: empty(ghcrUsername) ? kvSecrets : concat(kvSecrets, ghcrSecret)
+      secrets: concat(kvSecrets, empty(gatewayConfigYaml) ? [] : configSecret, empty(ghcrUsername) ? [] : ghcrSecret)
       registries: empty(ghcrUsername) ? [] : [
         { server: 'ghcr.io', username: ghcrUsername, passwordSecretRef: 'ghcr-token' }
       ]
@@ -200,19 +224,18 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           name: 'gateway'
           image: '${imageRepository}:${imageTag}'
           resources: { cpu: json('0.5'), memory: '1Gi' }
-          env: [
+          env: concat([
             { name: 'APP_VERSION', value: imageTag }
             { name: 'LOG_LEVEL', value: logLevel }
             { name: 'PUBLIC_BASE_URL', value: baseUrl }
             { name: 'ENTRA_TENANT_ID', value: entraTenantId }
             { name: 'ENTRA_CLIENT_ID', value: entraClientId }
-            { name: 'AUTOTASK_MCP_URL', value: autotaskMcpUrl }
-            { name: 'ITGLUE_MCP_URL', value: itglueMcpUrl }
-            { name: 'DATTO_RMM_MCP_URL', value: dattoRmmMcpUrl }
             { name: 'ENTRA_CLIENT_SECRET', secretRef: 'entra-client-secret' }
             { name: 'TOKEN_ENCRYPTION_KEY', secretRef: 'token-encryption-key' }
             { name: 'SESSION_SECRET', secretRef: 'session-secret' }
-          ]
+          ], empty(gatewayConfigYaml) ? [] : [
+            { name: 'MCPGW_CONFIG_YAML', secretRef: 'gateway-config' }
+          ], filter(customEnv, e => !contains(reservedEnv, e.name)))
           volumeMounts: [{ volumeName: 'data', mountPath: '/data' }]
           probes: [
             { type: 'Liveness', httpGet: { path: '/health', port: 8080 }, periodSeconds: 30 }
@@ -225,11 +248,11 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           name: 'data'
           storageType: 'AzureFile'
           storageName: envStorage.name
-          // uid/gid = gebruiker in de container; nobrl voorkomt SQLite-lockproblemen op SMB
+          // uid/gid = user in the container; nobrl prevents SQLite locking issues on SMB
           mountOptions: 'uid=10001,gid=10001,dir_mode=0700,file_mode=0600,nobrl'
         }
       ]
-      // SQLite: precies één instantie
+      // SQLite: exactly one instance
       scale: { minReplicas: 1, maxReplicas: 1 }
     }
   }

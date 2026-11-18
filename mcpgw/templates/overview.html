@@ -14,9 +14,7 @@
 </div>
 
 <div class="card">
-  <input type="text" id="filter" placeholder="Search by name or email…" oninput="
-    const q=this.value.toLowerCase();
-    document.querySelectorAll('tbody tr').forEach(r=>r.hidden=!r.dataset.s.includes(q))">
+  <input type="text" id="filter" placeholder="Search by name or email…">
   <div class="table-wrap" style="margin-top:12px">
   <table>
     <thead><tr><th>User</th>{% for key, svc in services.items() %}<th>{{ svc.display_name }}</th>{% endfor %}<th>Last active</th></tr></thead>

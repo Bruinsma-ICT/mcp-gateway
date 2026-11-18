@@ -16,7 +16,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import urlencode
 
 import httpx
@@ -31,6 +31,7 @@ from starlette.routing import Route
 from .config import BrandingConfig, Config, ServiceConfig, load_config, parse_config
 from .credentials import is_complete, upstream_request_parts
 from .entra import AuthError, EntraValidator, GraphClient, User
+from .security import PORTAL_JS, RateLimiter, SecurityHeadersMiddleware, client_ip
 from .store import Store
 from .upstream_oauth import UpstreamAuthError, UpstreamOAuth, pkce_pair
 
@@ -49,6 +50,8 @@ class Ctx:
     oauth: Optional[UpstreamOAuth] = None
     graph: Optional[GraphClient] = None
     seen: dict = field(default_factory=dict)
+    limiter: RateLimiter = field(default_factory=RateLimiter)
+    sign_in_allowed: Optional[Callable[[Request], Optional[Response]]] = None
 
 
 # ----------------------------------------------------------------- helpers
@@ -154,6 +157,19 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
     def resource_metadata_url(key: str) -> str:
         return f"{cfg.public_base_url}/.well-known/oauth-protected-resource/mcp/{key}"
 
+    def too_many(request: Request, key: str) -> Response:
+        retry = str(ctx.limiter.retry_after(key))
+        log.warning("Rate limit reached: %s", key)
+        if request.url.path.startswith("/mcp/"):
+            return JSONResponse({"error": "too_many_requests"}, status_code=429, headers={"Retry-After": retry})
+        return page(cfg.branding, "Too many attempts", "<p>Wait a minute and try again.</p>", 429)
+
+    def sign_in_allowed(request: Request) -> Optional[Response]:
+        key = f"sign-in:{client_ip(request)}"
+        if not ctx.limiter.hit(key, cfg.security.sign_ins_per_minute):
+            return too_many(request, key)
+        return None
+
     def note_seen(user: User) -> None:
         if time.time() - ctx.seen.get(user.oid, 0) > 300:
             ctx.seen[user.oid] = time.time()
@@ -248,12 +264,16 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
         svc = cfg.services.get(request.path_params["service"])
         if not svc:
             return JSONResponse({"error": "unknown service"}, status_code=404)
+        fail_key = f"auth-fail:{client_ip(request)}"
+        if ctx.limiter.exceeded(fail_key, cfg.security.auth_failures_per_minute):
+            return too_many(request, fail_key)
         auth = request.headers.get("authorization", "")
         try:
             if not auth.lower().startswith("bearer "):
                 raise AuthError("No bearer token")
             user = await ctx.validator.validate_access_token(auth[7:].strip())
         except AuthError as e:
+            ctx.limiter.record(fail_key)
             return JSONResponse(
                 {"error": "unauthorized", "error_description": str(e)}, status_code=401,
                 headers={"WWW-Authenticate": f'Bearer resource_metadata="{resource_metadata_url(svc.key)}"'},
@@ -266,6 +286,8 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
 
     # ---------------------------------------------------- link flow (auth.type oauth only)
     async def connect(request: Request):
+        if (blocked := sign_in_allowed(request)) is not None:
+            return blocked
         svc = cfg.services.get(request.path_params["service"])
         data = verify_link(cfg.link_secret, request.query_params.get("t", ""))
         if not svc or svc.auth_type != "oauth" or not data or data["svc"] != svc.key:
@@ -320,8 +342,14 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
         return page(cfg.branding, f"{svc.display_name} is linked",
                     "<p>You can close this window and start a new conversation in Copilot.</p>")
 
+    async def portal_js(request: Request):
+        return Response(PORTAL_JS, media_type="text/javascript", headers={"cache-control": "public, max-age=3600"})
+
+    ctx.sign_in_allowed = sign_in_allowed
+
     routes = [
         Route("/health", health),
+        Route("/static/portal.js", portal_js),
         Route("/.well-known/oauth-protected-resource", protected_resource),
         Route("/.well-known/oauth-protected-resource/mcp/{service}", protected_resource),
         Route("/mcp/{service}", mcp_endpoint, methods=["GET", "POST", "DELETE"]),
@@ -330,9 +358,12 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
         Route("/oauth/callback", oauth_callback),
         *portal.routes(ctx),
     ]
-    middleware = [Middleware(SessionMiddleware, secret_key=cfg.session_secret, session_cookie="mcpgw_admin",
-                             max_age=8 * 3600, same_site="lax",
-                             https_only=cfg.public_base_url.startswith("https://"))]
+    https = cfg.public_base_url.startswith("https://")
+    middleware = [
+        Middleware(SecurityHeadersMiddleware, https=https, form_action_extra=[cfg.entra.authority]),
+        Middleware(SessionMiddleware, secret_key=cfg.session_secret, session_cookie="mcpgw_admin",
+                   max_age=cfg.security.admin_session_minutes * 60, same_site="lax", https_only=https),
+    ]
     app = Starlette(routes=routes, middleware=middleware, lifespan=lifespan)
     app.state.ctx = ctx
     return app

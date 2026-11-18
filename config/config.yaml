@@ -18,6 +18,12 @@ storage:
 
 session_secret: ${SESSION_SECRET}
 
+# Security. All optional; the values below are the defaults. See docs/configuration.md.
+security:
+  admin_session_minutes: 60        # admin portal session; the admin role is re-checked at each sign-in (5-720)
+  auth_failures_per_minute: 30     # failed MCP authentications per client IP before HTTP 429 (0 = off)
+  sign_ins_per_minute: 20          # sign-in/link starts per client IP before HTTP 429 (0 = off)
+
 # ---------------------------------------------------------------------------
 # Branding (whitelabel). Everything is optional; configure per environment via
 # appSettings in infra/<environment>.bicepparam. See docs/whitelabel.md.

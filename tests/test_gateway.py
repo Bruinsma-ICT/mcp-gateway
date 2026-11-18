@@ -296,3 +296,88 @@ def test_config_inline_via_environment_variable(monkeypatch, tmp_path):
     monkeypatch.setenv("MCPGW_CONFIG", "/does/not/exist.yaml")
     app = app_from_env()
     assert app.state.ctx.cfg.branding.organization == "Fabrikam"
+
+
+# ------------------------------------------------------------------ security hardening
+def test_security_headers(gw, mock):
+    r = gw.get("/health")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert "content-security-policy" not in r.headers  # CSP only on HTML
+    admin_login(gw, mock)
+    r = gw.get("/admin")
+    csp = r.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in csp and "script-src 'self'" in csp
+    assert r.headers["cache-control"] == "no-store"
+    assert "oninput=" not in r.text and "onsubmit=" not in r.text
+    assert gw.get("/static/portal.js").headers["content-type"].startswith("text/javascript")
+
+
+def test_confirm_dialog_text_is_escaped(gw, mock):
+    csrf = admin_login(gw, mock)
+    mock.graph_users["eve@contoso.example"] = "eve-oid"
+    gw.post("/admin/users", data={"csrf": csrf, "upn": "eve@contoso.example"})
+    gw.app.state.ctx.store.upsert_user("eve-oid", "eve@contoso.example", 'Eve "><script>x</script>')
+    html = gw.get("/admin/users/eve-oid").text
+    assert "<script>x</script>" not in html
+
+
+def sign_in_once(gw, url):
+    """Follow the sign-in redirects until the gateway sends the admin back into the portal."""
+    ext = httpx.Client(trust_env=False)
+    for _ in range(10):
+        r = gw.get(url[len(GW):], follow_redirects=False) if url.startswith(GW) else ext.get(url, follow_redirects=False)
+        loc = r.headers.get("location", "")
+        if "/admin/callback" in url:
+            return r
+        url = GW + loc if loc.startswith("/") else loc
+    raise AssertionError("sign-in did not complete")
+
+
+def test_admin_session_expires_and_rechecks_role(gw, mock):
+    sec = gw.app.state.ctx.cfg.security
+    sec.admin_session_minutes = 0
+    mock.browser_user, mock.browser_roles = "admin-oid", ["Gateway.Admin"]
+    r = sign_in_once(gw, GW + "/admin/login")
+    assert r.status_code == 302
+    # the session has already expired: back to sign-in, without the account picker
+    r = gw.get("/admin", follow_redirects=False)
+    assert r.status_code == 302 and "renew=1" in r.headers["location"]
+    r = gw.get(r.headers["location"], follow_redirects=False)
+    assert "prompt=select_account" not in r.headers["location"]
+    # role removed in Entra in the meantime: signing in again is refused
+    sec.admin_session_minutes = 60
+    mock.browser_roles = []
+    assert browse(gw, GW + "/admin").status_code == 403
+
+
+def test_rate_limit_on_failed_authentication(gw, mock):
+    gw.app.state.ctx.cfg.security.auth_failures_per_minute = 3
+    bad = {**H, "authorization": "Bearer nonsense"}
+    codes = [gw.post("/mcp/autotask", json=rpc("initialize"), headers=bad).status_code for _ in range(4)]
+    assert codes == [401, 401, 401, 429]
+    # another client IP (last X-Forwarded-For entry) is not affected; spoofing the first entry does not help
+    r = gw.post("/mcp/autotask", json=rpc("initialize"), headers={**bad, "x-forwarded-for": "testclient, 10.0.0.9"})
+    assert r.status_code == 401
+    r = gw.post("/mcp/autotask", json=rpc("initialize"), headers={**bad, "x-forwarded-for": "10.0.0.8, testclient"})
+    assert r.status_code == 429 and "retry-after" in r.headers
+
+
+def test_rate_limit_on_sign_in(gw, mock):
+    gw.app.state.ctx.cfg.security.sign_ins_per_minute = 2
+    codes = [gw.get("/admin/login", follow_redirects=False).status_code for _ in range(3)]
+    assert codes == [302, 302, 429]
+
+
+@pytest.mark.parametrize("security, error", [
+    ("admin_session_minutes: 1", "between 5 and 720"),
+    ("auth_failures_per_minute: -1", "negative"),
+    ("sign_ins_per_minute: many", "whole numbers"),
+    ("max_requests: 5", "unknown"),
+])
+def test_security_settings_are_validated(security, error):
+    from mcpgw.config import parse_config
+    base = ("public_base_url: https://gw\nentra: {tenant_id: t, client_id: c, client_secret: s}\n"
+            "storage: {sqlite_path: x, encryption_key: k}\nsession_secret: s\nsecurity:\n  ")
+    with pytest.raises(ValueError, match=error):
+        parse_config(base + security)

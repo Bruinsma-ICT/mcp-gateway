@@ -143,6 +143,28 @@ def _parse_branding(b: dict) -> BrandingConfig:
 
 
 @dataclass
+class SecurityConfig:
+    admin_session_minutes: int = 60       # admin portal session; the admin role is re-checked at each sign-in
+    auth_failures_per_minute: int = 30    # failed MCP authentications per client IP before HTTP 429
+    sign_ins_per_minute: int = 20         # sign-in/link starts per client IP before HTTP 429
+
+
+def _parse_security(s: dict) -> SecurityConfig:
+    unknown = set(s) - set(SecurityConfig.__dataclass_fields__)
+    if unknown:
+        raise ValueError(f"security: unknown setting(s) {sorted(unknown)}")
+    try:
+        sec = SecurityConfig(**{k: int(v) for k, v in s.items() if v not in (None, "")})
+    except (TypeError, ValueError) as e:
+        raise ValueError("security: all settings must be whole numbers") from e
+    if not 5 <= sec.admin_session_minutes <= 720:
+        raise ValueError("security.admin_session_minutes must be between 5 and 720")
+    if sec.auth_failures_per_minute < 0 or sec.sign_ins_per_minute < 0:
+        raise ValueError("security: rate limits cannot be negative (0 = off)")
+    return sec
+
+
+@dataclass
 class Config:
     public_base_url: str
     entra: EntraConfig
@@ -153,6 +175,7 @@ class Config:
     link_secret: str = ""
     link_ttl_seconds: int = 900
     branding: BrandingConfig = field(default_factory=BrandingConfig)
+    security: SecurityConfig = field(default_factory=SecurityConfig)
 
     def redirect_uri(self) -> str:
         return f"{self.public_base_url}/oauth/callback"
@@ -228,4 +251,5 @@ def parse_config(text: str) -> Config:
         link_secret=raw.get("link_secret") or raw["session_secret"],
         link_ttl_seconds=int(raw.get("link_ttl_seconds", 900)),
         branding=_parse_branding(raw.get("branding") or {}),
+        security=_parse_security(raw.get("security") or {}),
     )

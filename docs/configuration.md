@@ -4,7 +4,15 @@ All services are defined in [`config/config.yaml`](../config/config.yaml). The f
 
 ## Filling in header names
 
-Autotask (`https://mcp19.autotask.net/mcp`) expects API credentials on every request. Without them, the server responds with `username is missing or blank`. You can find the exact header names in the connector settings in Claude. Replace the lines marked `FILL IN` with those names. Do the same for IT Glue and Datto RMM.
+The Kaseya MCP servers expect the API credentials of the user on every request, as HTTP headers. `config/config.yaml` already contains the header names from Kaseya's official setup ([kaseya/mcp-servers](https://github.com/kaseya/mcp-servers)):
+
+| Service | Headers | URL |
+|---|---|---|
+| Autotask | `UserName`, `Secret` (no integration code; the server supplies it) | your Autotask API host with `webservices` replaced by `mcp`, e.g. `https://mcp19.autotask.net/mcp` |
+| IT Glue | `x-api-key` | `https://mcp.itglue.com/mcp` (NA), `https://mcp.eu.itglue.com/mcp` (EU), `https://mcp.au.itglue.com/mcp` (AU) |
+| Datto RMM | `x-drmm-api-key`, `x-drmm-api-secret` | `https://mcp.<platform>.rmm.datto.com/mcp`, e.g. `merlot` for platform 2 |
+
+Without valid credentials, Autotask responds with `username is missing or blank`. If a vendor changes its header names, update them here.
 
 ```yaml
 autotask:

@@ -8,6 +8,8 @@
 - Security headers on every response (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, HSTS) and a strict Content Security Policy on admin portal pages. Inline scripts moved to `/static/portal.js`.
 - Rate limiting per client IP on failed MCP authentications and on sign-in/link starts (HTTP 429). Configurable in the new `security` section.
 
+- `bootstrap-azure.sh` is smoother: it checks placeholders, rights, GitHub login and resource providers first, asks all questions up front (and validates the GHCR token), shows deployment progress with elapsed time, recovers from a stuck Container Apps environment or an interrupted run, and ends with the gateway address and the redirect URIs for Entra.
+
 ### Security
 - Admin portal sessions now last 60 minutes instead of 8 hours (`security.admin_session_minutes`). The `Gateway.Admin` role is re-checked at every new sign-in, so a revoked role stops working within that time.
 

@@ -13,7 +13,10 @@ Are you deploying the gateway for your own organization? Read [whitelabel.md](wh
    ```
    The first push already starts the deployment. It fails until step 4 is done; that is expected.
 2. **Settings → Branches**: set up branch protection on `main`. Require a pull request and require the checks *Lint and tests*, *Validate Bicep* and *Build image (no push)* to pass.
-3. **Settings → Environments**: create `staging` and `production`. On `production`, turn on **Required reviewers** (for example yourself and a colleague) and limit *Deployment branches and tags* to tags `v*`.
+3. **Settings → Environments**: create `staging` and `production`.
+   - `staging`: limit *Deployment branches and tags* to the branch `main`.
+   - `production`: limit *Deployment branches and tags* to the tag pattern `v*` (lowercase). If your plan offers **Required reviewers**, turn it on too; for private repositories that requires GitHub Enterprise.
+4. **Settings → Rules → Rulesets → New tag ruleset**: target `v*`, turn on *Restrict creations*, *Restrict updates* and *Restrict deletions*, and add *Repository admin* to the bypass list. Then only admins can create a release tag, and so only admins can deploy to production.
 
 ## 2. Entra ID: app registrations (per environment)
 
@@ -26,12 +29,12 @@ Create separate registrations for each environment, for example *MCP Gateway (st
 | Expose an API → Application ID URI | `api://<client-id>` |
 | Scope | `mcp.access` (Admins and users) |
 | App roles | `Gateway.Admin` (Users/Groups) |
-| Authentication → Web redirect URIs | `https://<gateway>/admin/callback` and `https://<gateway>/auth/entra/callback` |
+| Authentication → Web redirect URIs | **after step 3**: the script prints both URIs at the end |
 | Certificates & secrets | client secret; the bootstrap script asks for it |
 | API permissions | Microsoft Graph → **Application** → `User.Read.All` → *Grant admin consent* |
 | Enterprise app | *Assignment required* = Yes. Assign the users, and assign administrators the role `Gateway.Admin` |
 
-You only know the gateway address (`<gateway>`) after the first deployment: `https://<namePrefix>-stg.<…>.westeurope.azurecontainerapps.io`. You can also pick a custom domain first (see step 6).
+Entra only lets you add the *Web* platform together with a redirect URI, so skip *Authentication* for now. The bootstrap script (step 3) prints the gateway address and both redirect URIs when it finishes. If you use a custom domain (step 6), you can enter the URIs with that domain right away.
 
 **B. Copilot MCP Client**: client secret, API permission *MCP Gateway → mcp.access* with admin consent. The redirect URI follows in step 5.
 
@@ -39,21 +42,34 @@ In `infra/<environment>.bicepparam`, fill in `entraTenantId`, `entraClientId` (f
 
 ## 3. Link Azure and GitHub (script)
 
-Run this in **Azure Cloud Shell (bash)** or locally with `az` (and optionally `gh`). Use an account with *Owner* on the subscription:
+**Have these ready before you start:**
+- the **client secret of app A** (step 2);
+- a **GitHub classic token** with only `read:packages`, for Azure to pull the private image: <https://github.com/settings/tokens/new>. In the list of scopes, `read:packages` is the indented line under `write:packages`. If your organization uses SAML SSO, click *Configure SSO* next to the token and authorize the organization.
+
+Run this in **Azure Cloud Shell (bash)** or locally with `az` and `gh`. Use an account with *Owner* on the subscription:
 
 ```bash
-git clone https://github.com/<owner>/mcp-gateway.git && cd mcp-gateway
+gh auth login
+gh repo clone <owner>/mcp-gateway && cd mcp-gateway
 ./scripts/bootstrap-azure.sh staging <owner>/mcp-gateway westeurope
 ```
 
-The script:
-- creates `rg-mcp-gateway-staging` (choose another name with `RESOURCE_GROUP=<name>` before the command);
-- creates a deployment identity for GitHub with OIDC (only for environment `staging`) and grants it rights on that resource group;
-- deploys the infrastructure without the app (Key Vault, storage, Container Apps environment);
-- stores the secrets in Key Vault: it generates the encryption key and session key, and asks for the Entra client secret and the GHCR token;
-- sets the GitHub variables. If `gh` is not signed in, the script prints them so you can enter them yourself under *Settings → Environments → staging*.
+`gh auth login` lets you clone the private repository (GitHub no longer accepts passwords for Git) and lets the script set the GitHub variables.
 
-**GHCR token**: the image is in the private GitHub Container Registry. Azure needs a *classic* Personal Access Token with **only** `read:packages`, preferably from a separate service account. If you make the package public, no token is needed. In that case, answer `N` when the script asks (prompts use `[y/N]`). The image contains no secrets.
+The script:
+1. **Checks first**: placeholders in the bicepparam, your Azure rights, the GitHub login, and the Azure resource providers (it registers missing ones and waits). It also notices leftovers of an earlier run, such as a Container Apps environment that got stuck, and offers to recreate it.
+2. **Asks all questions at once**: the client secret and the GHCR token. It checks the token's scopes. After that it needs no input.
+3. Creates the resource group (`rg-mcp-gateway-staging`; choose another name with `RESOURCE_GROUP=<name>` before the command).
+4. Creates a deployment identity for GitHub with OIDC and grants it rights on that resource group.
+5. Deploys the infrastructure (Key Vault, storage, Container Apps environment) and shows the progress with the elapsed time. A new Container Apps environment usually takes 10 to 30 minutes. If it stays in *Waiting* for more than 30 minutes (`ENV_TIMEOUT_MIN`), the script stops with advice.
+6. Stores the secrets in Key Vault: it generates the encryption and session keys and stores the client secret and GHCR token.
+7. Sets the GitHub variables (or prints them if `gh` is not available).
+
+At the end it prints the **gateway address**, the **two redirect URIs** to add to app A, and the next step.
+
+**If the session drops** (Cloud Shell disconnects after about 20 minutes without input), run the same command again. Deployments keep running in Azure, and the script continues where it was: it waits for a deployment that is still running and skips everything that already exists.
+
+**Image public instead of a token**: if you make the package public, no token is needed; answer `n` when the script asks whether the image is private. The image contains no secrets.
 
 ## 4. First deployment
 
@@ -62,7 +78,7 @@ In GitHub, go to *Actions → Deploy → Run workflow* on `main`, or push a comm
 2. builds and pushes `ghcr.io/<owner>/mcp-gateway:sha-<commit>` (job *Image*);
 3. deploys to staging (job *Staging*) and waits until `/health` reports the new version (step *Smoke test*).
 
-The address is in the summary of the workflow run. Add it to the redirect URIs of app A (step 2).
+Make sure the redirect URIs the script printed are added to app A (step 2) before you sign in to `/admin`.
 
 ## 5. Copilot Studio (a separate agent per environment)
 

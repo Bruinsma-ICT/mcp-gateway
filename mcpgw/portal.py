@@ -123,8 +123,10 @@ def routes(ctx: "Ctx") -> list[Route]:
         async def wrapped(request: Request):
             admin = admin_of(request)
             if not admin:
+                renew = "admin" in request.session  # session expired: sign in again (Entra SSO, role re-checked)
                 request.session.clear()
-                return RedirectResponse(f"/admin/login?{urlencode({'next': request.url.path})}", status_code=302)
+                params = {"next": request.url.path, **({"renew": "1"} if renew else {})}
+                return RedirectResponse(f"/admin/login?{urlencode(params)}", status_code=302)
             if request.method == "POST":
                 form = await request.form()
                 if not secrets.compare_digest(str(form.get("csrf", "")), request.session.get("csrf", "-")):
@@ -139,13 +141,17 @@ def routes(ctx: "Ctx") -> list[Route]:
 
     # ------------------------------------------------ sign-in
     async def login(request: Request):
+        if (blocked := ctx.sign_in_allowed(request)) is not None:
+            return blocked
         state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
         nxt = request.query_params.get("next", "/admin")
         request.session["login"] = {"state": state, "nonce": nonce,
                                     "next": nxt if nxt.startswith("/admin") else "/admin"}
         params = {"client_id": cfg.entra.client_id, "response_type": "code", "response_mode": "query",
                   "redirect_uri": cfg.admin_redirect_uri(), "scope": "openid profile",
-                  "state": state, "nonce": nonce, "prompt": "select_account"}
+                  "state": state, "nonce": nonce}
+        if request.query_params.get("renew") != "1":
+            params["prompt"] = "select_account"
         return RedirectResponse(f"{cfg.entra.authorize_endpoint}?{urlencode(params)}", status_code=302)
 
     async def callback(request: Request):
@@ -167,7 +173,7 @@ def routes(ctx: "Ctx") -> list[Route]:
                                "Ask an Entra administrator to assign this role to you.")
         request.session.clear()
         request.session["admin"] = {"oid": user.oid, "upn": user.upn, "name": user.name,
-                                    "exp": time.time() + 8 * 3600}
+                                    "exp": time.time() + cfg.security.admin_session_minutes * 60}
         request.session["csrf"] = secrets.token_urlsafe(32)
         store.audit(user.upn, "signed-in")
         return RedirectResponse(pending["next"], status_code=302)

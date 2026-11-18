@@ -33,10 +33,10 @@ def _tz(name: str):
         return timezone.utc
 
 
-def _fmt_ts(ts, tz=timezone.utc) -> str:
+def _fmt_ts(ts, tz=timezone.utc, fmt="%d-%m-%Y %H:%M") -> str:
     if not ts:
         return "—"
-    return datetime.fromtimestamp(ts, tz).strftime("%d-%m-%Y %H:%M")
+    return datetime.fromtimestamp(ts, tz).strftime(fmt)
 
 
 _env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
@@ -47,7 +47,7 @@ def render(request: Request, name: str, status: int = 200, **kw) -> HTMLResponse
     brand = request.app.state.ctx.cfg.branding
     tz = _tz(brand.timezone)
     kw["brand"] = brand
-    kw["ts"] = lambda v: _fmt_ts(v, tz)
+    kw["ts"] = lambda v: _fmt_ts(v, tz, brand.date_format)
     kw.setdefault("admin", request.session.get("admin"))
     kw.setdefault("csrf", request.session.get("csrf", ""))
     kw["flash"] = request.session.pop("flash", None)

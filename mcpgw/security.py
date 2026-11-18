@@ -21,6 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll('tbody tr[data-s]').forEach(r => { r.hidden = !r.dataset.s.includes(q); });
     });
   }
+  document.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', () => window.print()));
   document.querySelectorAll('form[data-confirm]').forEach(form => {
     form.addEventListener('submit', e => { if (!confirm(form.dataset.confirm)) e.preventDefault(); });
   });
@@ -97,12 +98,15 @@ class RateLimiter:
 class SecurityHeadersMiddleware:
     """Adds security headers to every HTTP response; a strict CSP to HTML responses."""
 
-    def __init__(self, app: ASGIApp, *, https: bool, form_action_extra: Optional[list[str]] = None):
+    def __init__(self, app: ASGIApp, *, https: bool, form_action_extra: Optional[list[str]] = None,
+                 style_extra: Optional[list[str]] = None, font_extra: Optional[list[str]] = None):
         self.app = app
         self.https = https
         form_action = " ".join(["'self'", *(form_action_extra or [])])
+        style = " ".join(["'unsafe-inline'", *(style_extra or [])])
+        font = " ".join(["'self'", "data:", *(font_extra or [])])
         self.csp = (
-            "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' https: data:; "
+            f"default-src 'none'; script-src 'self'; style-src {style}; font-src {font}; img-src 'self' https: data:; "
             f"form-action {form_action}; frame-ancestors 'none'; base-uri 'none'"
         ).encode()
 

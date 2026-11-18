@@ -399,3 +399,87 @@ def test_security_settings_are_validated(security, error):
             "storage: {sqlite_path: x, encryption_key: k}\nsession_secret: s\nsecurity:\n  ")
     with pytest.raises(ValueError, match=error):
         parse_config(base + security)
+
+
+# ------------------------------------------------------------------ report pages
+def _create_report(gw, mock, oid="alice-oid", content=None, **extra):
+    args = {"title": "Customer overview Contoso", "accent_word": "Contoso", "subtitle": "Autotask and Datto RMM",
+            "content": content or '<table class="data"><tr><th>Status</th></tr>'
+                                  '<tr><td><span class="status critical">Critical</span></td></tr></table>', **extra}
+    r = gw.post("/mcp/report", json=rpc("tools/call", name="create_report", arguments=args), headers=bearer(mock, oid))
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_report_tool_is_listed(gw, mock):
+    r = gw.post("/mcp/report", json=rpc("initialize"), headers=bearer(mock))
+    assert r.json()["result"]["serverInfo"]["name"].startswith("Reports")
+    tools = gw.post("/mcp/report", json=rpc("tools/list"), headers=bearer(mock)).json()["result"]["tools"]
+    assert [t["name"] for t in tools] == ["create_report"]
+    assert gw.post("/mcp/report", json=rpc("tools/list"), headers=H).status_code == 401
+
+
+def test_report_page_only_for_owner(gw, mock):
+    result = _create_report(gw, mock)
+    assert result["isError"] is False
+    url = re.search(r"http://testserver/report/[A-Za-z0-9_-]+", result["content"][0]["text"]).group(0)
+    # not signed in: redirect to the report sign-in
+    r = gw.get(url[len(GW):], follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"].startswith("/auth/report?next=%2Freport%2F")
+    # the owner sees the branded page
+    mock.browser_user = "alice-oid"
+    page = browse(gw, url)
+    assert page.status_code == 200
+    assert '<span class="accent">Contoso</span>' in page.text and "status critical" in page.text
+    assert "Save as PDF" in page.text and "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    # someone else gets no access, also after signing in
+    gw.cookies.clear()
+    mock.browser_user = "bob-oid"
+    assert browse(gw, url).status_code == 403
+
+
+def test_report_content_is_sanitized():
+    from mcpgw.reports import sanitize, title_html
+    dirty = ('<h2 onclick="x()">Kop</h2><script>alert(1)</script><img src=x onerror=y>'
+             '<p style="color:red" class="small evil">tekst &lt;b&gt; <a href="javascript:x">link</a></p>'
+             '<table class="bars"><tr><td class="bar"><div style="width:150%"></div></td>'
+             '<td class="bar"><div style="width:40%; background:url(x)"></div></td></tr></table>'
+             '<iframe src="https://evil"><p>verborgen</p></iframe><span class="status high">Hoog</span>')
+    clean = sanitize(dirty)
+    assert "<script" not in clean and "alert(1)" not in clean and "<img" not in clean and "<iframe" not in clean
+    assert "onclick" not in clean and "javascript" not in clean and "<a" not in clean and "verborgen" not in clean
+    assert '<p class="small">tekst &lt;b&gt; link</p>' in clean
+    assert 'style="width:100%"' in clean and "url(" not in clean
+    assert '<span class="status high">Hoog</span>' in clean
+    assert title_html("A <b> & Co", "Co") == 'A &lt;b&gt; &amp; <span class="accent">Co</span>'
+
+
+def test_report_expires_and_validates_input(gw, mock):
+    ctx = gw.app.state.ctx
+    ctx.store.put_report("old", "alice-oid", {"title": "t", "content": "<p>x</p>"}, ttl_seconds=-1)
+    assert gw.get("/report/old", follow_redirects=False).status_code == 404
+    assert _create_report(gw, mock, content=" ")["isError"] is True
+
+
+@pytest.mark.parametrize("reports, error", [
+    ("service: autotask", "already used"),
+    ("ttl_hours: 0", "between 1 and 2160"),
+    ("service: 'Rap port'", "a-z, 0-9"),
+])
+def test_report_settings_are_validated(reports, error):
+    from mcpgw.config import parse_config
+    base = ("public_base_url: https://gw\nentra: {tenant_id: t, client_id: c, client_secret: s}\n"
+            "storage: {sqlite_path: x, encryption_key: k}\nsession_secret: s\n"
+            "services: {autotask: {upstream_url: 'https://a', auth: {fields: [{name: u, label: U}], headers: {X: '{u}'}}}}\n"
+            "reports:\n  ")
+    with pytest.raises(ValueError, match=error):
+        parse_config(base + reports)
+
+
+def test_date_format_is_configurable_and_validated():
+    from mcpgw.config import parse_config
+    base = ("public_base_url: https://gw\nentra: {tenant_id: t, client_id: c, client_secret: s}\n"
+            "storage: {sqlite_path: x, encryption_key: k}\nsession_secret: s\nbranding:\n  date_format: ")
+    assert parse_config(base + "'%m/%d/%Y %I:%M %p'").branding.date_format == "%m/%d/%Y %I:%M %p"
+    with pytest.raises(ValueError, match="date_format"):
+        parse_config(base + "'%d <script>'")

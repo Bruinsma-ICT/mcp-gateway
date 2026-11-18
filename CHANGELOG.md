@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 ### Added
+- Report pages: the built-in MCP service `/mcp/report` with the tool `create_report`. The agent sends a report as a fixed HTML vocabulary; the gateway sanitizes it, stores it encrypted, and returns a link that only that user can open after a Microsoft sign-in. The page uses the branding and can be saved as PDF. Settings in the new `reports` section.
+- Branding: `primary_color`, `surface_color`, `font_family` and `font_css_url`. With a primary color, portal buttons use it and the accent color becomes a detail color.
+- Branding: `date_format` for dates in the portal and reports.
 - Whitelabel: name, logo, colors, support text and time zone are configurable through `branding` in `config/config.yaml` or `BRAND_*` variables. See `docs/whitelabel.md`.
 - `MCPGW_CONFIG_YAML` and Bicep parameter `gatewayConfigYaml`: supply your own configuration without building your own image.
 - Bicep parameter `namePrefix` for resource names, and `RESOURCE_GROUP` in the bootstrap script.

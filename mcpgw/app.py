@@ -28,6 +28,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from . import reports
 from .config import BrandingConfig, Config, ServiceConfig, load_config, parse_config
 from .credentials import is_complete, upstream_request_parts
 from .entra import AuthError, EntraValidator, GraphClient, User
@@ -138,6 +139,12 @@ def stub_mcp(svc: ServiceConfig, brand: BrandingConfig, body: bytes, tool: str, 
 
 
 # ----------------------------------------------------------------- application
+def _origin(url: str) -> str:
+    from urllib.parse import urlsplit
+    p = urlsplit(url)
+    return f"{p.scheme}://{p.netloc}"
+
+
 def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
                http_client: Optional[httpx.AsyncClient] = None) -> Starlette:
     from . import portal
@@ -261,8 +268,10 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
                              "Then start a new conversation in Copilot.")
 
     async def mcp_endpoint(request: Request):
-        svc = cfg.services.get(request.path_params["service"])
-        if not svc:
+        key = request.path_params["service"]
+        is_reports = cfg.reports.enabled and key == cfg.reports.service
+        svc = cfg.services.get(key)
+        if not svc and not is_reports:
             return JSONResponse({"error": "unknown service"}, status_code=404)
         fail_key = f"auth-fail:{client_ip(request)}"
         if ctx.limiter.exceeded(fail_key, cfg.security.auth_failures_per_minute):
@@ -276,10 +285,12 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
             ctx.limiter.record(fail_key)
             return JSONResponse(
                 {"error": "unauthorized", "error_description": str(e)}, status_code=401,
-                headers={"WWW-Authenticate": f'Bearer resource_metadata="{resource_metadata_url(svc.key)}"'},
+                headers={"WWW-Authenticate": f'Bearer resource_metadata="{resource_metadata_url(key)}"'},
             )
         note_seen(user)
         body = await request.body()
+        if is_reports:
+            return reports.mcp_response(ctx, request, user, body)
         if svc.auth_type == "oauth":
             return await mcp_oauth(request, svc, user, body)
         return await mcp_credentials(request, svc, user, body)
@@ -309,6 +320,8 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
         except AuthError as e:
             log.warning("Entra callback failed: %s", e)
             return page(cfg.branding, "Sign-in failed", "<p>Your Microsoft sign-in could not be verified.</p>", 400)
+        if pending.get("kind") == "report":
+            return reports.finish_sign_in(ctx, request, user, pending)
         if user.oid != pending["oid"]:
             log.warning("Link for %s used by %s", pending["oid"], user.oid)
             return page(cfg.branding, "Wrong user", "<p>This link was created for a different user. "
@@ -347,6 +360,26 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
 
     ctx.sign_in_allowed = sign_in_allowed
 
+    # ---------------------------------------------------- report pages
+    async def report_page(request: Request):
+        report = store.get_report(request.path_params["report_id"])
+        if not report:
+            store.delete_expired_reports()
+            return page(cfg.branding, "Report not found",
+                        "<p>This report does not exist or has expired. Ask Copilot to create it again.</p>", 404)
+        viewer = reports.viewer_of(request)
+        if not viewer:
+            return RedirectResponse(f"/auth/report?{urlencode({'next': request.url.path})}", status_code=302)
+        if viewer["oid"] != report["owner_oid"]:
+            log.warning("Report %s opened by someone else (%s)", request.path_params["report_id"], viewer["oid"])
+            return page(cfg.branding, "No access", "<p>This report belongs to someone else.</p>", 403)
+        return HTMLResponse(reports.render_page(ctx, report))
+
+    async def report_sign_in(request: Request):
+        if (blocked := sign_in_allowed(request)) is not None:
+            return blocked
+        return reports.start_sign_in(ctx, request)
+
     routes = [
         Route("/health", health),
         Route("/static/portal.js", portal_js),
@@ -356,11 +389,15 @@ def create_app(cfg: Config, *, jwks_uri: Optional[str] = None,
         Route("/connect/{service}", connect),
         Route("/auth/entra/callback", entra_callback),
         Route("/oauth/callback", oauth_callback),
+        *([Route(f"/{cfg.reports.service}/{{report_id}}", report_page),
+           Route("/auth/report", report_sign_in)] if cfg.reports.enabled else []),
         *portal.routes(ctx),
     ]
     https = cfg.public_base_url.startswith("https://")
     middleware = [
-        Middleware(SecurityHeadersMiddleware, https=https, form_action_extra=[cfg.entra.authority]),
+        Middleware(SecurityHeadersMiddleware, https=https, form_action_extra=[cfg.entra.authority],
+                   style_extra=[_origin(cfg.branding.font_css_url)] if cfg.branding.font_css_url else [],
+                   font_extra=["https:"] if cfg.branding.font_css_url else []),
         Middleware(SessionMiddleware, secret_key=cfg.session_secret, session_cookie="mcpgw_admin",
                    max_age=cfg.security.admin_session_minutes * 60, same_site="lax", https_only=https),
     ]

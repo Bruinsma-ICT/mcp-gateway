@@ -83,7 +83,7 @@ Make sure the redirect URIs the script printed are added to app A (step 2) befor
 ## 5. Copilot Studio (a separate agent per environment)
 
 1. Agent → **Tools → Add a tool → New tool → Model Context Protocol**.
-2. Server URL: `https://<gateway>/mcp/autotask`, `/mcp/itglue` and `/mcp/datto-rmm`.
+2. Server URL: `https://<gateway>/mcp/autotask`, `/mcp/itglue` and `/mcp/datto-rmm`, plus `/mcp/report` for branded report pages (see [configuration.md](configuration.md#report-pages)).
 3. **OAuth 2.0 → Manual**:
    - Client ID and secret: app B
    - Authorization URL: `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/authorize`

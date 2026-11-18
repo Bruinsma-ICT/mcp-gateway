@@ -35,6 +35,9 @@ class Store:
                 service TEXT PRIMARY KEY, blob BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS pending (
                 state TEXT PRIMARY KEY, blob BLOB NOT NULL, expires REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS reports (
+                id TEXT PRIMARY KEY, owner_oid TEXT NOT NULL,
+                blob BLOB NOT NULL, created REAL NOT NULL, expires REAL NOT NULL);
             """
         )
 
@@ -88,7 +91,7 @@ class Store:
 
     def delete_user(self, oid: str) -> None:
         with self._lock, self._db:
-            for t, col in (("creds", "user_oid"), ("tokens", "user_oid"), ("users", "oid")):
+            for t, col in (("creds", "user_oid"), ("tokens", "user_oid"), ("reports", "owner_oid"), ("users", "oid")):
                 self._db.execute(f"DELETE FROM {t} WHERE {col}=?", (oid,))
 
     # --- audit ---
@@ -124,6 +127,26 @@ class Store:
         with self._lock, self._db:
             self._db.execute("DELETE FROM pending WHERE expires < ?", (time.time(),))
             self._db.execute("INSERT INTO pending VALUES (?,?,?)", (state, self._enc(data), time.time() + ttl))
+
+    # --- report pages (content encrypted, deleted after expiry) ---
+    def put_report(self, report_id: str, owner_oid: str, data: dict, ttl_seconds: int) -> float:
+        now = time.time()
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM reports WHERE expires < ?", (now,))
+            self._db.execute("INSERT INTO reports VALUES (?,?,?,?,?)",
+                             (report_id, owner_oid, self._enc(data), now, now + ttl_seconds))
+        return now + ttl_seconds
+
+    def get_report(self, report_id: str) -> Optional[dict]:
+        """{"owner_oid", "created", "expires", **data} or None when unknown or expired."""
+        rows = self._q("SELECT owner_oid, blob, created, expires FROM reports WHERE id=?", (report_id,))
+        if not rows or rows[0][3] < time.time():
+            return None
+        owner, blob, created, expires = rows[0]
+        return {"owner_oid": owner, "created": created, "expires": expires, **self._dec(blob)}
+
+    def delete_expired_reports(self) -> None:
+        self._x("DELETE FROM reports WHERE expires < ?", (time.time(),))
 
     def pop_pending(self, state: str) -> Optional[dict[str, Any]]:
         with self._lock, self._db:

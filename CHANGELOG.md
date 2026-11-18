@@ -10,6 +10,8 @@
 
 - `bootstrap-azure.sh` is smoother: it checks placeholders, rights, GitHub login and resource providers first, asks all questions up front (and validates the GHCR token), shows deployment progress with elapsed time, recovers from a stuck Container Apps environment or an interrupted run, and ends with the gateway address and the redirect URIs for Entra.
 
+- `bootstrap-azure.sh` also registers the ID-based OIDC subject (`repo:owner@id/repo@id:environment:…`) that GitHub sends when immutable subject claims are on; without it, *Log in to Azure* failed with AADSTS700213.
+
 ### Security
 - Admin portal sessions now last 60 minutes instead of 8 hours (`security.admin_session_minutes`). The `Gateway.Admin` role is re-checked at every new sign-in, so a revoked role stops working within that time.
 

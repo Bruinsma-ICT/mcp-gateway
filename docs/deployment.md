@@ -122,6 +122,19 @@ git tag v1.0.0 && git push origin v1.0.0
 
 After approval in GitHub (job *Production*), the same image goes to production.
 
+## Troubleshooting
+
+**`AADSTS700213: No matching federated identity record found` in the step *Log in to Azure*.** GitHub presents a different OIDC subject than the one registered in Entra. Organizations with immutable subject claims send the owner and repository IDs, for example `repo:Contoso@123/mcp-gateway@456:environment:staging`. The bootstrap script registers both forms when `gh` is logged in. Otherwise, add the subject from the error yourself:
+
+```bash
+APP_ID=$(az ad app list --display-name github-<owner>-mcp-gateway-<environment> --query "[0].appId" -o tsv)
+az ad app federated-credential create --id $APP_ID --parameters '{"name":"github-<environment>-ids","issuer":"https://token.actions.githubusercontent.com","subject":"<subject from the error>","audiences":["api://AzureADTokenExchange"]}'
+```
+
+Then click *Re-run failed jobs*.
+
+**The Container Apps environment stays in *Waiting*.** Some regions, West Europe in particular, regularly run short of capacity for new Container Apps environments. Run the script again and let it recreate the environment, or use another region with a new resource group (`RESOURCE_GROUP=<new name> ./scripts/bootstrap-azure.sh <environment> <owner>/mcp-gateway <region>`).
+
 ## Important
 
 - **Never change or delete `token-encryption-key`.** Without this key, the stored API credentials are unreadable. That is why the production Key Vault has purge protection.

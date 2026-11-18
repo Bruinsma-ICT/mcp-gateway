@@ -26,7 +26,7 @@ security:
 
 # ---------------------------------------------------------------------------
 # Branding (whitelabel). Everything is optional; configure per environment via
-# appSettings in infra/<environment>.bicepparam. See docs/whitelabel.md.
+# the installation settings (GitHub variables, see infra/settings.example.env). See docs/whitelabel.md.
 # ---------------------------------------------------------------------------
 branding:
   product_name: ${BRAND_PRODUCT_NAME:-MCP Gateway}

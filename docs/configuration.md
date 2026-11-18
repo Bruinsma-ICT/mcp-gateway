@@ -46,7 +46,7 @@ At startup, the gateway checks that every template refers only to existing field
 ## Adding a service
 
 1. Add a block under `services:`. The name (for example `n-able`) sets the path `/mcp/n-able`.
-2. If the address differs per environment, use `${MY_SERVICE_URL}` in the YAML and set `MY_SERVICE_URL` in `appSettings` in both bicepparam files. `infra/main.bicep` does not need to change.
+2. If the address differs per environment, use `${MY_SERVICE_URL}` in the YAML, add `MY_SERVICE_URL: readEnvironmentVariable('MY_SERVICE_URL', '')` to `appSettings` in both `infra/*.bicepparam` files (once, it is product code), and set the value per installation in its settings file. `infra/main.bicep` does not need to change.
 3. Open a pull request. After the merge, the service is on staging and shows up as a column in the admin portal.
 4. Add the tool to the Copilot Studio agent.
 

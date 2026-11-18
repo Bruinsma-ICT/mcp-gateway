@@ -38,6 +38,27 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      # The installation's settings (Entra IDs, MCP URLs, branding, report texts) live in the GitHub
+      # variables of this environment, not in the repository. Make them available to Bicep.
+      - name: Load installation settings
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, uuid
+          settings = json.loads(os.environ["VARS_JSON"])
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              for key, value in settings.items():
+                  marker = f"EOF_{uuid.uuid4().hex}"
+                  f.write(f"{key}<<{marker}\n{value}\n{marker}\n")
+          missing = [k for k in ("ENTRA_TENANT_ID", "ENTRA_CLIENT_ID") if not settings.get(k)]
+          if missing:
+              print(f"::error::Missing GitHub variables in environment '${{ inputs.environment }}': {', '.join(missing)}. "
+                    "Run scripts/set-settings.sh or scripts/bootstrap-azure.sh (docs/deployment.md).")
+              raise SystemExit(1)
+          print(f"Loaded {len(settings)} settings: {', '.join(sorted(settings))}")
+          PY
+
       - name: Deploy infrastructure and app
         id: deploy
         env:

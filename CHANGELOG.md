@@ -1,7 +1,16 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+- **Installation settings are no longer in the repository.** `infra/*.bicepparam` read every installation value (Entra IDs, Key Vault admins, resource prefix, MCP URLs, branding, report texts, custom domain, log level) from environment variables, which the deploy pipeline fills from the GitHub variables of the environment. Share the repository as it is; each installation keeps its own settings. Migrate by uploading your values with `scripts/set-settings.sh` before deploying this version.
+- `keyVaultAdminObjectIds` in Bicep is now a comma-separated string; empty app settings are no longer passed to the app.
+- Bicep: `autotaskMcpUrl`, `itglueMcpUrl` and `dattoRmmMcpUrl` are replaced by the generic object `appSettings`. Update existing bicepparam files.
+- No more references to a specific organization in code, tests and documentation.
+- All code, UI, messages and documentation are now in English. Audit log actions are recorded with English names; existing entries keep their Dutch names.
+- CI job names changed (Lint and tests, Validate Bicep, Build image (no push)); update branch protection required checks.
+
 ### Added
+- `scripts/set-settings.sh` and `infra/settings.example.env`; `bootstrap-azure.sh` takes `SETTINGS_FILE`, reuses existing GitHub variables and asks only for missing required values.
 - Report pages: the built-in MCP service `/mcp/report` with the tool `create_report`. The agent sends a report as a fixed HTML vocabulary; the gateway sanitizes it, stores it encrypted, and returns a link that only that user can open after a Microsoft sign-in. The page uses the branding and can be saved as PDF. Settings in the new `reports` section.
 - Branding: `primary_color`, `surface_color`, `font_family` and `font_css_url`. With a primary color, portal buttons use it and the accent color becomes a detail color.
 - Branding: `date_format` for dates in the portal and reports.
@@ -20,12 +29,6 @@
 
 ### Security
 - Admin portal sessions now last 60 minutes instead of 8 hours (`security.admin_session_minutes`). The `Gateway.Admin` role is re-checked at every new sign-in, so a revoked role stops working within that time.
-
-### Changed
-- Bicep: `autotaskMcpUrl`, `itglueMcpUrl` and `dattoRmmMcpUrl` are replaced by the generic object `appSettings`. Update existing bicepparam files.
-- No more references to a specific organization in code, tests and documentation.
-- All code, UI, messages and documentation are now in English. Audit log actions are recorded with English names; existing entries keep their Dutch names.
-- CI job names changed (Lint and tests, Validate Bicep, Build image (no push)); update branch protection required checks.
 
 ## [2.0.0]
 ### Added

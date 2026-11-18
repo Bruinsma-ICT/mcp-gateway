@@ -1,47 +1,55 @@
 using 'main.bicep'
 
-// Non-secret settings for PRODUCTION. Secrets are stored in Key Vault (see docs/deployment.md).
-// The pipeline sets imageRepository and imageTag.
+// PRODUCTION. This file contains no installation data: every value comes from an environment
+// variable. The deploy pipeline fills them from the GitHub variables of the environment
+// 'production' (Settings -> Environments -> production -> Variables); scripts/bootstrap-azure.sh and
+// scripts/set-settings.sh set those. Empty = default. See docs/deployment.md and infra/settings.example.env.
 
-// Name for all resources (e.g. 'contosogw'). Do not change this after the first deployment.
-param namePrefix = 'mcpgw'
 param environmentName = 'production'
+param namePrefix = readEnvironmentVariable('NAME_PREFIX', 'mcpgw') // do not change after the first deployment
 param imageRepository = readEnvironmentVariable('IMAGE_REPOSITORY', 'ghcr.io/OWNER/mcp-gateway')
 param imageTag = readEnvironmentVariable('IMAGE_TAG', '')
 param ghcrUsername = readEnvironmentVariable('GHCR_USERNAME', '')
 
-param entraTenantId = '00000000-0000-0000-0000-000000000000' // FILL IN
-param entraClientId = '00000000-0000-0000-0000-000000000000' // FILL IN: app registration "MCP Gateway"
+param entraTenantId = readEnvironmentVariable('ENTRA_TENANT_ID', '')
+param entraClientId = readEnvironmentVariable('ENTRA_CLIENT_ID', '')
+param keyVaultAdminObjectIds = readEnvironmentVariable('KEYVAULT_ADMIN_OBJECT_IDS', '') // comma-separated
+param customDomain = readEnvironmentVariable('CUSTOM_DOMAIN', '')
+param customDomainCertificateId = readEnvironmentVariable('CUSTOM_DOMAIN_CERTIFICATE_ID', '')
+param logLevel = readEnvironmentVariable('LOG_LEVEL', 'INFO')
 
-// Non-secret settings for the app: MCP server URLs and branding.
-// The names must match the ${VAR}s in config/config.yaml. See docs/whitelabel.md.
+// Settings for the app. Empty values are not passed on, so config/config.yaml uses its defaults.
 param appSettings = {
-  AUTOTASK_MCP_URL: 'https://mcp19.autotask.net/mcp'
-  ITGLUE_MCP_URL: 'https://FILL-IN/mcp'
-  DATTO_RMM_MCP_URL: 'https://FILL-IN/mcp'
+  // MCP server URLs (the ${VAR}s in config/config.yaml)
+  AUTOTASK_MCP_URL: readEnvironmentVariable('AUTOTASK_MCP_URL', '')
+  ITGLUE_MCP_URL: readEnvironmentVariable('ITGLUE_MCP_URL', '')
+  DATTO_RMM_MCP_URL: readEnvironmentVariable('DATTO_RMM_MCP_URL', '')
 
-  BRAND_PRODUCT_NAME: 'MCP Gateway'
-  BRAND_ORGANIZATION: ''          // e.g. 'Contoso'
-  BRAND_LOGO_URL: ''              // e.g. 'https://www.contoso.com/logo.svg'
-  BRAND_ACCENT_COLOR: '#1f5fbf'
-  BRAND_EMAIL_PLACEHOLDER: 'name@organization.com'
-  BRAND_SUPPORT_TEXT: ''
-  BRAND_SUPPORT_URL: ''
-  BRAND_PRIMARY_COLOR: ''         // e.g. '#00395F'; empty = accent color
-  BRAND_SURFACE_COLOR: ''         // light tiles and rows in reports
-  BRAND_FONT_FAMILY: ''           // e.g. "'Segoe UI', sans-serif"
+  // Branding (docs/whitelabel.md)
+  BRAND_PRODUCT_NAME: readEnvironmentVariable('BRAND_PRODUCT_NAME', '')
+  BRAND_ORGANIZATION: readEnvironmentVariable('BRAND_ORGANIZATION', '')
+  BRAND_LOGO_URL: readEnvironmentVariable('BRAND_LOGO_URL', '')
+  BRAND_ACCENT_COLOR: readEnvironmentVariable('BRAND_ACCENT_COLOR', '')
+  BRAND_ACCENT_COLOR_DARK: readEnvironmentVariable('BRAND_ACCENT_COLOR_DARK', '')
+  BRAND_PRIMARY_COLOR: readEnvironmentVariable('BRAND_PRIMARY_COLOR', '')
+  BRAND_SURFACE_COLOR: readEnvironmentVariable('BRAND_SURFACE_COLOR', '')
+  BRAND_FONT_FAMILY: readEnvironmentVariable('BRAND_FONT_FAMILY', '')
+  BRAND_FONT_CSS_URL: readEnvironmentVariable('BRAND_FONT_CSS_URL', '')
+  BRAND_EMAIL_PLACEHOLDER: readEnvironmentVariable('BRAND_EMAIL_PLACEHOLDER', '')
+  BRAND_SUPPORT_TEXT: readEnvironmentVariable('BRAND_SUPPORT_TEXT', '')
+  BRAND_SUPPORT_URL: readEnvironmentVariable('BRAND_SUPPORT_URL', '')
+  BRAND_TIMEZONE: readEnvironmentVariable('BRAND_TIMEZONE', '')
+  BRAND_DATE_FORMAT: readEnvironmentVariable('BRAND_DATE_FORMAT', '')
 
-  REPORTS_PRINT_LABEL: ''         // e.g. 'Opslaan als PDF'
-  REPORTS_AVAILABLE_LABEL: ''     // e.g. 'Beschikbaar tot {date}'
-  REPORTS_LANGUAGE: ''            // e.g. 'nl'
-  REPORTS_FOOTER: ''              // e.g. 'Vertrouwelijk. Samengesteld door {product} op {date}.'
+  // Report pages (docs/configuration.md)
+  REPORTS_ENABLED: readEnvironmentVariable('REPORTS_ENABLED', '')
+  REPORTS_SERVICE: readEnvironmentVariable('REPORTS_SERVICE', '')
+  REPORTS_TTL_HOURS: readEnvironmentVariable('REPORTS_TTL_HOURS', '')
+  REPORTS_PRINT_LABEL: readEnvironmentVariable('REPORTS_PRINT_LABEL', '')
+  REPORTS_AVAILABLE_LABEL: readEnvironmentVariable('REPORTS_AVAILABLE_LABEL', '')
+  REPORTS_LANGUAGE: readEnvironmentVariable('REPORTS_LANGUAGE', '')
+  REPORTS_FOOTER: readEnvironmentVariable('REPORTS_FOOTER', '')
 }
 
 // Optional: custom services without building your own image. Empty = config/config.yaml from the image.
 // param gatewayConfigYaml = loadTextContent('../config/config.yaml')
-
-param customDomain = ''              // e.g. 'mcp-gateway.contoso.com' (see docs/deployment.md)
-param customDomainCertificateId = '' // resource ID of the managed certificate
-
-param keyVaultAdminObjectIds = [] // FILL IN
-param logLevel = 'INFO'

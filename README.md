@@ -13,7 +13,7 @@ User in Copilot ──(Entra ID)──► MCP Gateway ──(API credentials of 
 * **Copilot** only knows Entra ID. It never sees the API credentials.
 * **Admin portal** (`/admin`): look up users, enter API credentials per service, test, unlink, and view an audit log.
 * **Generic**: the fields and headers a service uses are defined in [`config/config.yaml`](config/config.yaml). You add a new MCP without changing code.
-* **Whitelabel**: set the name, logo, color, support text, time zone and resource names through `branding` and the `.bicepparam` files.
+* **Whitelabel**: name, logo, colors, report texts, MCP addresses and resource names are installation settings, stored as GitHub variables of each environment, not in the repository. Share the repository as it is.
 * **Secure**: API credentials are stored encrypted, secrets live in Key Vault, GitHub signs in to Azure with OIDC (no passwords), and the portal is protected against CSRF.
 
 ## Environments
@@ -32,9 +32,11 @@ mcpgw/                 application (Starlette)
   templates/           admin portal HTML
 config/config.yaml     services, fields and headers (no secrets)
 infra/                 Bicep: Container Apps, Key Vault, storage, identity
-  staging.bicepparam   settings per environment
+  staging.bicepparam   per environment; values come from the installation settings
   production.bicepparam
+  settings.example.env all installation settings, as a template
 scripts/bootstrap-azure.sh   one-time setup per environment
+scripts/set-settings.sh      upload an installation's settings to GitHub
 .github/workflows/     CI, image build, deployment
 tests/                 integration tests with fake Entra, fake Graph and fake vendors
 docs/                  deployment, configuration, development workflow

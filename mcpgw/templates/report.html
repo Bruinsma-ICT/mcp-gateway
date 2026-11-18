@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="{{ reports.language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ title }} · {{ brand.full_name }}</title>
+{% if brand.font_css_url %}<link rel="stylesheet" href="{{ brand.font_css_url }}">{% endif %}
+<script src="/static/portal.js" defer></script>
+<style>
+  :root { --ink: {{ brand.ink }}; --accent: {{ brand.accent_color }}; --surface: {{ brand.surface_color }};
+          --line: #e3e8ef; --muted: #6b7a8c; }
+  @page { size: A4; margin: 16mm 14mm 18mm 14mm; }
+  * { box-sizing: border-box; }
+  html { background: #eef1f5; }
+  body { margin: 0; color: var(--ink); font-family: {{ brand.font_family | safe }}; font-size: 15px; line-height: 1.6; }
+  .toolbar { max-width: 860px; margin: 0 auto; padding: 14px 16px; display: flex; justify-content: space-between;
+             align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
+  .toolbar button { background: var(--ink); color: #fff; border: 0; border-radius: 4px; padding: 9px 16px;
+                    font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+  .sheet { max-width: 860px; margin: 0 auto 48px; background: #fff; padding: 48px 56px 40px;
+           box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+           border-bottom: 3px solid var(--accent); padding-bottom: 12px; margin-bottom: 28px; }
+  header img { height: 46px; display: block; }
+  header .from { text-align: right; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  h1 { font-weight: 300; font-size: 38px; line-height: 1.1; margin: 0 0 6px; }
+  .accent { color: var(--accent); }
+  .subtitle { color: var(--muted); margin: 0 0 26px; }
+  h2 { font-weight: 300; font-size: 24px; line-height: 1.2; margin: 30px 0 10px; }
+  h3 { font-weight: 500; font-size: 16px; margin: 18px 0 6px; }
+  p { margin: 0 0 10px; }
+  ul, ol { margin: 0 0 12px; padding-left: 20px; }
+  p.small { color: var(--muted); font-size: 13px; }
+
+  table.metrics { width: 100%; border-collapse: separate; border-spacing: 8px 0; margin: 0 -8px 22px; table-layout: fixed; }
+  table.metrics td { background: var(--surface); padding: 14px 16px; vertical-align: top; }
+  table.metrics .value { display: block; font-size: 34px; font-weight: 300; line-height: 1.1; }
+  table.metrics .label { display: block; color: var(--muted); font-size: 13px; }
+  table.metrics td.alert { background: var(--ink); color: #fff; }
+  table.metrics td.alert .label { color: #fff; }
+
+  table.data { width: 100%; border-collapse: collapse; margin: 0 0 16px; font-size: 14px; }
+  table.data th { background: var(--ink); color: #fff; text-align: left; font-weight: 500; padding: 8px 10px; }
+  table.data td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.data tr:nth-child(even) td { background: var(--surface); }
+
+  .status { display: inline-block; padding: 2px 8px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .status.critical { background: var(--ink); color: #fff; }
+  .status.high     { background: var(--accent); color: var(--ink); }
+  .status.normal   { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  .status.low      { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+  .status.unknown  { background: #fff; color: var(--muted); box-shadow: inset 0 0 0 1px var(--muted); }
+
+  table.bars { width: 100%; border-collapse: collapse; margin: 0 0 16px; font-size: 14px; }
+  table.bars td { padding: 4px 0; vertical-align: middle; }
+  table.bars td.name { width: 32%; padding-right: 12px; }
+  table.bars td.bar div { background: var(--accent); height: 14px; min-width: 2px; }
+  table.bars td.amount { width: 10%; text-align: right; padding-left: 10px; }
+
+  .highlight { background: var(--surface); border-left: 3px solid var(--accent); padding: 14px 20px; margin: 0 0 16px; }
+  .highlight p:last-child { margin-bottom: 0; }
+
+  footer { margin-top: 34px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+
+  @media (max-width: 640px) { .sheet { padding: 28px 18px; } h1 { font-size: 28px; } }
+  @media print {
+    html, body { background: #fff; }
+    .toolbar { display: none; }
+    .sheet { box-shadow: none; margin: 0; padding: 0; max-width: none; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    tr, .highlight, table.metrics { break-inside: avoid; }
+    h2, h3 { break-after: avoid; }
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <span>{{ reports.available_label | replace("{date}", expires) }}</span>
+    <button type="button" data-print>{{ reports.print_label }}</button>
+  </div>
+  <div class="sheet">
+    <header>
+      {% if brand.logo_url %}<img src="{{ brand.logo_url }}" alt="{{ brand.organization or brand.product_name }}">{% else %}<strong>{{ brand.full_name }}</strong>{% endif %}
+      <div class="from">{{ brand.full_name }}<br>{{ created }}</div>
+    </header>
+    <h1>{{ title_html | safe }}</h1>
+    {% if subtitle %}<p class="subtitle">{{ subtitle }}</p>{% endif %}
+    {{ content | safe }}
+    <footer>{{ footer }}</footer>
+  </div>
+</body>
+</html>

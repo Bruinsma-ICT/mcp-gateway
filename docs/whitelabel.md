@@ -26,14 +26,20 @@ All `BRAND_*` settings are optional. If you leave them out, the gateway is calle
 | `BRAND_LOGO_URL` | logo in the top left (`https://…` or `data:image/…`) | none |
 | `BRAND_ACCENT_COLOR` | main color, light theme (hex) | `#1f5fbf` |
 | `BRAND_ACCENT_COLOR_DARK` | main color, dark theme (hex) | `#6aa0ff` |
+| `BRAND_PRIMARY_COLOR` | primary color for headings, table headers and buttons; the accent color then becomes a detail color (hex) | the accent color |
+| `BRAND_SURFACE_COLOR` | light tiles and table rows in report pages (hex) | `#f5f7fa` |
+| `BRAND_FONT_FAMILY` | font stack for report pages, e.g. `'Segoe UI', sans-serif` | system font |
+| `BRAND_FONT_CSS_URL` | optional `https://` stylesheet that loads that font, for example an Adobe Fonts kit (needs a web licence) | none |
 | `BRAND_EMAIL_PLACEHOLDER` | example email address when adding a user | `name@organization.com` |
 | `BRAND_SUPPORT_TEXT` | text at the bottom of the admin portal | empty |
 | `BRAND_SUPPORT_URL` | link behind that text (`https://…` or `mailto:…`) | empty |
-| `BRAND_TIMEZONE` | time zone for times in the portal and audit log | `Europe/Amsterdam` |
+| `BRAND_TIMEZONE` | time zone for times in the portal, audit log and reports | `Europe/Amsterdam` |
+| `BRAND_DATE_FORMAT` | date format (strftime), e.g. `%m/%d/%Y %I:%M %p` or `%d.%m.%Y %H:%M` | `%d-%m-%Y %H:%M` |
 
 The name appears in:
 - the header and title of the admin portal and of the link pages;
 - the server name Copilot sees when a service is not linked yet, for example *Autotask (MCP Gateway Contoso)*;
+- the header and footer of report pages (see *Report pages* in [configuration.md](configuration.md));
 - the client name the gateway uses to register with OAuth vendors (change it with `branding.client_name` in `config/config.yaml`).
 
 At startup, the gateway validates the values: a color must be a hex code, a URL must start with `https://`, and the time zone must exist. If something is wrong, the gateway does not start and the log shows the reason.

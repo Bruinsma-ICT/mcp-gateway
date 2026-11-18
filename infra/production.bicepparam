@@ -27,6 +27,14 @@ param appSettings = {
   BRAND_EMAIL_PLACEHOLDER: 'name@organization.com'
   BRAND_SUPPORT_TEXT: ''
   BRAND_SUPPORT_URL: ''
+  BRAND_PRIMARY_COLOR: ''         // e.g. '#00395F'; empty = accent color
+  BRAND_SURFACE_COLOR: ''         // light tiles and rows in reports
+  BRAND_FONT_FAMILY: ''           // e.g. "'Segoe UI', sans-serif"
+
+  REPORTS_PRINT_LABEL: ''         // e.g. 'Opslaan als PDF'
+  REPORTS_AVAILABLE_LABEL: ''     // e.g. 'Beschikbaar tot {date}'
+  REPORTS_LANGUAGE: ''            // e.g. 'nl'
+  REPORTS_FOOTER: ''              // e.g. 'Vertrouwelijk. Samengesteld door {product} op {date}.'
 }
 
 // Optional: custom services without building your own image. Empty = config/config.yaml from the image.

@@ -193,14 +193,28 @@ if [[ -z "$APP_ID" || "$APP_ID" == "None" ]]; then
   info "Created app registration $APP_NAME"
 fi
 SP_ID=$(az ad sp show --id "$APP_ID" --query id -o tsv)
-SUBJECT="repo:${REPO}:environment:${ENV_NAME}"
-if ! az ad app federated-credential list --id "$APP_ID" --query "[].subject" -o tsv | grep -qx "$SUBJECT"; then
+# GitHub sends the OIDC subject either by name (repo:owner/repo:...) or, when immutable subject
+# claims are on, with the owner and repository IDs (repo:owner@123/repo@456:...). Register both.
+existing_subjects=$(az ad app federated-credential list --id "$APP_ID" --query "[].subject" -o tsv)
+add_subject() {  # <credential name> <subject>
+  grep -qxF "$2" <<<"$existing_subjects" && return 0
   az ad app federated-credential create --id "$APP_ID" --parameters "{
-    \"name\": \"github-${ENV_NAME}\",
+    \"name\": \"$1\",
     \"issuer\": \"https://token.actions.githubusercontent.com\",
-    \"subject\": \"${SUBJECT}\",
+    \"subject\": \"$2\",
     \"audiences\": [\"api://AzureADTokenExchange\"]
   }" -o none
+  info "Federated credential: $2"
+}
+add_subject "github-${ENV_NAME}" "repo:${REPO}:environment:${ENV_NAME}"
+IDS=""
+[[ $GH_OK == 1 ]] && IDS=$(gh api "repos/${REPO}" --jq '"\(.owner.id) \(.id)"' 2>/dev/null || true)
+if [[ "$IDS" =~ ^[0-9]+\ [0-9]+$ ]]; then
+  read -r OWNER_ID REPO_ID <<<"$IDS"
+  add_subject "github-${ENV_NAME}-ids" "repo:${REPO%%/*}@${OWNER_ID}/${REPO#*/}@${REPO_ID}:environment:${ENV_NAME}"
+else
+  warn "Could not read the repository IDs from GitHub (gh not available). If the first deployment fails with"
+  warn "AADSTS700213, add the subject from the error as a federated credential (docs/deployment.md, troubleshooting)."
 fi
 for role in "Contributor" "Role Based Access Control Administrator"; do
   az role assignment create --assignee-object-id "$SP_ID" --assignee-principal-type ServicePrincipal \

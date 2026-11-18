@@ -10,15 +10,15 @@ param imageRepository = readEnvironmentVariable('IMAGE_REPOSITORY', 'ghcr.io/OWN
 param imageTag = readEnvironmentVariable('IMAGE_TAG', '')
 param ghcrUsername = readEnvironmentVariable('GHCR_USERNAME', '')
 
-param entraTenantId = '00000000-0000-0000-0000-000000000000' // FILL IN
-param entraClientId = '00000000-0000-0000-0000-000000000000' // FILL IN: app registration "MCP Gateway (staging)"
+param entraTenantId = 'f243f109-57d8-4dc2-8241-c69b151fa823'
+param entraClientId = '0590c55b-be24-429d-a387-e413887143d9' // app registration "MCP Gateway (staging)"
 
 // Non-secret settings for the app: MCP server URLs and branding.
 // The names must match the ${VAR}s in config/config.yaml. See docs/whitelabel.md.
 param appSettings = {
   AUTOTASK_MCP_URL: 'https://mcp19.autotask.net/mcp'
-  ITGLUE_MCP_URL: 'https://FILL-IN/mcp'
-  DATTO_RMM_MCP_URL: 'https://FILL-IN/mcp'
+  ITGLUE_MCP_URL: 'https://mcp.eu.itglue.com/mcp'
+  DATTO_RMM_MCP_URL: 'https://mcp.merlot.rmm.datto.com/mcp'  // platform 2 = Merlot
 
   BRAND_PRODUCT_NAME: 'MCP Gateway'
   BRAND_ORGANIZATION: ''          // e.g. 'Contoso'
@@ -35,5 +35,5 @@ param appSettings = {
 param customDomain = ''              // e.g. 'mcp-gateway.contoso.com' (see docs/deployment.md)
 param customDomainCertificateId = '' // resource ID of the managed certificate
 
-param keyVaultAdminObjectIds = [] // FILL IN: object ID of the "MCP Gateway admins" group
+param keyVaultAdminObjectIds = ['4c461dd0-193a-4975-bdbc-f881b2049960'] // "MCP Gateway admins" group
 param logLevel = 'DEBUG'

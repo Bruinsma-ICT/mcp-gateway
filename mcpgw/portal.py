@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import time
 from datetime import datetime, timezone
@@ -125,7 +126,15 @@ def routes(ctx: "Ctx") -> list[Route]:
             if not admin:
                 renew = "admin" in request.session  # session expired: sign in again (Entra SSO, role re-checked)
                 request.session.clear()
-                params = {"next": request.url.path, **({"renew": "1"} if renew else {})}
+                if request.method == "GET":
+                    params = {"next": request.url.path}
+                else:
+                    # A form was posted with an expired session. Its data is lost; after signing in, go back to
+                    # the page the form was on (a GET to a POST-only URL would give "Method Not Allowed").
+                    m = re.match(r"^/admin/users/[^/]+", request.url.path)
+                    params = {"next": m.group(0) if m else "/admin", "lost": "1"}
+                if renew:
+                    params["renew"] = "1"
                 return RedirectResponse(f"/admin/login?{urlencode(params)}", status_code=302)
             if request.method == "POST":
                 form = await request.form()
@@ -146,7 +155,8 @@ def routes(ctx: "Ctx") -> list[Route]:
         state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
         nxt = request.query_params.get("next", "/admin")
         request.session["login"] = {"state": state, "nonce": nonce,
-                                    "next": nxt if nxt.startswith("/admin") else "/admin"}
+                                    "next": nxt if nxt.startswith("/admin") else "/admin",
+                                    "lost": request.query_params.get("lost") == "1"}
         params = {"client_id": cfg.entra.client_id, "response_type": "code", "response_mode": "query",
                   "redirect_uri": cfg.admin_redirect_uri(), "scope": "openid profile",
                   "state": state, "nonce": nonce}
@@ -176,6 +186,8 @@ def routes(ctx: "Ctx") -> list[Route]:
                                     "exp": time.time() + cfg.security.admin_session_minutes * 60}
         request.session["csrf"] = secrets.token_urlsafe(32)
         store.audit(user.upn, "signed-in")
+        if pending.get("lost"):
+            flash(request, "error", "Your session had expired, so your last change was not saved. Please enter it again.")
         return RedirectResponse(pending["next"], status_code=302)
 
     async def logout(request: Request):

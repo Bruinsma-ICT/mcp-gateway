@@ -12,6 +12,9 @@
 
 - `bootstrap-azure.sh` also registers the ID-based OIDC subject (`repo:owner@id/repo@id:environment:…`) that GitHub sends when immutable subject claims are on; without it, *Log in to Azure* failed with AADSTS700213.
 
+### Fixed
+- Admin portal: saving a form after the session expired led, after signing in again, to "Method Not Allowed". The portal now returns to the user's page and says the change was not saved.
+
 ### Security
 - Admin portal sessions now last 60 minutes instead of 8 hours (`security.admin_session_minutes`). The `Gateway.Admin` role is re-checked at every new sign-in, so a revoked role stops working within that time.
 

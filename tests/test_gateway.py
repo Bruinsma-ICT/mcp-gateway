@@ -351,6 +351,24 @@ def test_admin_session_expires_and_rechecks_role(gw, mock):
     assert browse(gw, GW + "/admin").status_code == 403
 
 
+def test_expired_session_on_form_post_returns_to_user_page(gw, mock):
+    sec = gw.app.state.ctx.cfg.security
+    gw.app.state.ctx.store.upsert_user("carol-oid", "carol@contoso.example", "Carol")
+    sec.admin_session_minutes = 0
+    mock.browser_user, mock.browser_roles = "admin-oid", ["Gateway.Admin"]
+    sign_in_once(gw, GW + "/admin/login")
+    # the session has expired while filling in the form: posting it must not end in a GET to a POST-only URL
+    r = gw.post("/admin/users/carol-oid/autotask", data={"csrf": "x", "username": "u"}, follow_redirects=False)
+    assert r.status_code == 302
+    loc = r.headers["location"]
+    assert "next=%2Fadmin%2Fusers%2Fcarol-oid&" in loc and "lost=1" in loc
+    sec.admin_session_minutes = 60
+    r = sign_in_once(gw, GW + loc)
+    assert r.status_code == 302 and r.headers["location"] == "/admin/users/carol-oid"
+    page = gw.get("/admin/users/carol-oid")
+    assert page.status_code == 200 and "your last change was not saved" in page.text
+
+
 def test_rate_limit_on_failed_authentication(gw, mock):
     gw.app.state.ctx.cfg.security.auth_failures_per_minute = 3
     bad = {**H, "authorization": "Bearer nonsense"}

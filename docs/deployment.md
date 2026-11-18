@@ -38,7 +38,7 @@ Entra only lets you add the *Web* platform together with a redirect URI, so skip
 
 **B. Copilot MCP Client**: client secret, API permission *MCP Gateway → mcp.access* with admin consent. The redirect URI follows in step 5.
 
-In `infra/<environment>.bicepparam`, fill in `entraTenantId`, `entraClientId` (from app A), `namePrefix`, and in `appSettings` the MCP addresses and optionally the branding (`BRAND_*`). For `keyVaultAdminObjectIds`, enter the object ID of the administrators group. Commit this; it contains no secrets.
+Then prepare the **settings file** for this environment, outside the repository: copy [`infra/settings.example.env`](../infra/settings.example.env) to, for example, `~/mcp-gateway-staging.env` and fill in at least `ENTRA_CLIENT_ID` (from app A), `KEYVAULT_ADMIN_OBJECT_IDS` (the administrators group) and the MCP addresses, and optionally the branding (`BRAND_*`) and report texts (`REPORTS_*`). Nothing in it is secret, but it is your installation's data, so it does not go into the repository. The script in step 3 stores it as GitHub variables of the environment. Without a file, the script asks for the required values.
 
 ## 3. Link Azure and GitHub (script)
 
@@ -51,13 +51,13 @@ Run this in **Azure Cloud Shell (bash)** or locally with `az` and `gh`. Use an a
 ```bash
 gh auth login
 gh repo clone <owner>/mcp-gateway && cd mcp-gateway
-./scripts/bootstrap-azure.sh staging <owner>/mcp-gateway westeurope
+SETTINGS_FILE=~/mcp-gateway-staging.env ./scripts/bootstrap-azure.sh staging <owner>/mcp-gateway westeurope
 ```
 
-`gh auth login` lets you clone the private repository (GitHub no longer accepts passwords for Git) and lets the script set the GitHub variables.
+(In Cloud Shell, upload the settings file first with *Manage files → Upload*.) `gh auth login` lets you clone the private repository (GitHub no longer accepts passwords for Git) and lets the script set the GitHub variables.
 
 The script:
-1. **Checks first**: placeholders in the bicepparam, your Azure rights, the GitHub login, and the Azure resource providers (it registers missing ones and waits). It also notices leftovers of an earlier run, such as a Container Apps environment that got stuck, and offers to recreate it.
+1. **Checks first**: your Azure rights, the GitHub login, and the Azure resource providers (it registers missing ones and waits). It also notices leftovers of an earlier run, such as a Container Apps environment that got stuck, and offers to recreate it.
 2. **Asks all questions at once**: the client secret and the GHCR token. It checks the token's scopes. After that it needs no input.
 3. Creates the resource group (`rg-mcp-gateway-staging`; choose another name with `RESOURCE_GROUP=<name>` before the command).
 4. Creates a deployment identity for GitHub with OIDC and grants it rights on that resource group.
@@ -104,7 +104,7 @@ az containerapp hostname bind -g $RG -n $APP --hostname $DOMAIN --environment ca
 az containerapp env certificate list -g $RG -n cae-$APP --query "[].id" -o tsv
 ```
 
-Then set `customDomain` and `customDomainCertificateId` in the bicepparam and commit. If you skip this, the next deployment removes the domain binding again. Also update the redirect URIs in Entra.
+Then set `CUSTOM_DOMAIN` and `CUSTOM_DOMAIN_CERTIFICATE_ID` in your settings file and upload it with `./scripts/set-settings.sh staging <owner>/mcp-gateway <file>` (or set both as GitHub variables of the environment). If you skip this, the next deployment removes the domain binding again. Also update the redirect URIs in Entra.
 
 ## 7. Production
 
@@ -121,6 +121,16 @@ git tag v1.0.0 && git push origin v1.0.0
 ```
 
 After approval in GitHub (job *Production*), the same image goes to production.
+
+## Changing settings later
+
+Edit your settings file and upload it again, then start a deployment (*Actions → Deploy → Run workflow*):
+
+```bash
+./scripts/set-settings.sh staging <owner>/mcp-gateway ~/mcp-gateway-staging.env
+```
+
+An empty value removes the variable, so the default applies again. For a single value you can also use GitHub: *Settings → Environments → staging → Variables*. If `ENTRA_TENANT_ID` or `ENTRA_CLIENT_ID` is missing, the deployment stops in the step *Load installation settings* and says which one.
 
 ## Troubleshooting
 

@@ -9,16 +9,22 @@
 #   RESOURCE_GROUP   name of the resource group (default rg-mcp-gateway-<environment>)
 #   GATEWAY_APP      name of the gateway's Entra app registration, only used in prompts (default "MCP Gateway")
 #   ENV_TIMEOUT_MIN  minutes to wait for the Container Apps environment before giving advice (default 30)
+#   SETTINGS_FILE    installation settings (KEY=value, see infra/settings.example.env); keep it outside the repo
+#
+# Installation settings (Entra IDs, MCP URLs, branding, report texts) are not stored in the repository but as
+# GitHub variables of the environment. The script takes them from SETTINGS_FILE, then from the GitHub variables
+# of an earlier run, and asks for required ones that are still missing. Change them later with
+# scripts/set-settings.sh.
 #
 # What it does:
-#   1. checks: Azure login and rights, placeholders in the bicepparam, GitHub login, resource providers,
-#      and leftovers of an earlier run (a stuck environment or a deployment that is still running)
+#   1. checks: Azure login and rights, GitHub login, resource providers, and leftovers of an earlier run
+#      (a stuck environment or a deployment that is still running)
 #   2. asks ALL questions up front; after that it runs without input
 #   3. resource group
 #   4. deployment identity for GitHub Actions (OIDC, no passwords in GitHub)
 #   5. infrastructure without the app (Key Vault, storage, Container Apps environment), with progress
 #   6. secrets in Key Vault (only the ones that do not exist yet)
-#   7. GitHub environment variables
+#   7. GitHub environment variables (Azure link and installation settings)
 #   and finally prints the gateway address, the redirect URIs for Entra and the next step.
 #
 # Safe to re-run: if the session drops (for example a Cloud Shell timeout), run it again and it
@@ -33,10 +39,22 @@ ENV_NAME="${1:-}"; REPO="${2:-}"; LOCATION="${3:-westeurope}"
 cd "$(dirname "$0")/.."
 PARAMS="infra/${ENV_NAME}.bicepparam"
 SHORT=$([[ "$ENV_NAME" == "production" ]] && echo prd || echo stg)
-PREFIX=$(sed -n "s/^param namePrefix *= *'\([^']*\)'.*/\1/p" "$PARAMS" | head -n1)
-PREFIX=$(echo "${PREFIX:-mcpgw}" | tr '[:upper:]' '[:lower:]')
-APP="${PREFIX}-${SHORT}"
-CAE="cae-${APP}"
+
+# Installation settings: SETTINGS_FILE first, GitHub variables of an earlier run second (step 1), questions last.
+declare -A S=()
+if [[ -n "${SETTINGS_FILE:-}" ]]; then
+  [[ -f "$SETTINGS_FILE" ]] || { echo "SETTINGS_FILE not found: $SETTINGS_FILE"; exit 1; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] && S[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
+  done < "$SETTINGS_FILE"
+fi
+set_names() {
+  PREFIX=$(echo "${S[NAME_PREFIX]:-mcpgw}" | tr '[:upper:]' '[:lower:]')
+  APP="${PREFIX}-${SHORT}"
+  CAE="cae-${APP}"
+}
+set_names
 RG="${RESOURCE_GROUP:-rg-mcp-gateway-${ENV_NAME}}"
 GATEWAY_APP="${GATEWAY_APP:-MCP Gateway}"
 ENV_TIMEOUT_MIN="${ENV_TIMEOUT_MIN:-30}"
@@ -58,17 +76,12 @@ env_state() {
 # ----------------------------------------------------------------------------- 1. checks
 step "1/7 Checks"
 [[ -f "$PARAMS" ]] || die "$PARAMS not found. Run the script from a clone of the repository."
-if grep -nE "FILL|00000000-0000-0000-0000-000000000000" "$PARAMS" >/dev/null; then
-  grep -nE "FILL|00000000-0000-0000-0000-000000000000" "$PARAMS" | sed 's/^/    /'
-  die "$PARAMS still contains placeholders (see the lines above). Fill them in and commit first (docs/deployment.md, step 2)."
-fi
 
 az account show -o none 2>/dev/null || die "Not logged in to Azure. Run 'az login' first."
 SUB_ID=$(az account show --query id -o tsv)
 TENANT_ID=$(az account show --query tenantId -o tsv)
 ME=$(az ad signed-in-user show --query id -o tsv)
 info "Subscription:  $(az account show --query name -o tsv) ($SUB_ID)"
-info "Environment:   $ENV_NAME  →  resource group $RG in $LOCATION, app $APP"
 
 roles=$(az role assignment list --assignee "$ME" --scope "/subscriptions/$SUB_ID" --include-inherited \
           --include-groups --query "[].roleDefinitionName" -o tsv 2>/dev/null || true)
@@ -94,6 +107,15 @@ if command -v gh >/dev/null; then
 fi
 [[ $GH_OK == 1 ]] && info "GitHub CLI:    logged in as $(gh api user --jq .login 2>/dev/null || echo '?')" \
                   || info "GitHub CLI:    not available; the variables are printed at the end"
+if [[ $GH_OK == 1 ]]; then
+  while IFS=$'\t' read -r k v; do
+    [[ -n "$k" && "$k" != AZURE_* && "$k" != GHCR_PULL_USERNAME && -z "${S[$k]+x}" ]] && S[$k]="$v"
+  done < <(gh variable list --env "$ENV_NAME" --repo "$REPO" --json name,value -q '.[] | [.name, .value] | @tsv' 2>/dev/null || true)
+fi
+[[ -n "${S[ENTRA_TENANT_ID]:-}" ]] || S[ENTRA_TENANT_ID]="$TENANT_ID"
+set_names
+info "Environment:   $ENV_NAME  →  resource group $RG in $LOCATION, app $APP"
+info "Settings:      ${#S[@]} installation settings${SETTINGS_FILE:+ (from $SETTINGS_FILE)}"
 
 missing=()
 for p in "${PROVIDERS[@]}"; do
@@ -135,6 +157,21 @@ fi
 
 # ----------------------------------------------------------------------------- 2. questions
 step "2/7 Questions (after this, everything runs without input)"
+GUID='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+FIRST_SETUP=0; [[ -n "${S[ENTRA_CLIENT_ID]:-}" ]] || FIRST_SETUP=1
+while [[ ! "${S[ENTRA_CLIENT_ID]:-}" =~ $GUID ]]; do
+  read -r -p "    Application (client) ID of app registration '$GATEWAY_APP' ($ENV_NAME): " v; S[ENTRA_CLIENT_ID]="$v"
+done
+if [[ $FIRST_SETUP == 1 && -z "${S[KEYVAULT_ADMIN_OBJECT_IDS]+x}" ]]; then
+  read -r -p "    Object ID of the admin group for Key Vault (Enter to skip): " v; S[KEYVAULT_ADMIN_OBJECT_IDS]="$v"
+fi
+# MCP URLs without a default in config/config.yaml are required
+for var in $(grep -oE '\$\{[A-Z0-9_]+_MCP_URL\}' config/config.yaml | tr -d '${}' | sort -u); do
+  until [[ "${S[$var]:-}" == https://* ]]; do
+    read -r -p "    $var (https://…/mcp): " v; S[$var]="$v"
+  done
+done
+for k in "${!S[@]}"; do export "$k=${S[$k]}"; done
 KV=$(az keyvault list -g "$RG" --query "[?starts_with(name,'kv-')].name | [0]" -o tsv 2>/dev/null || true)
 [[ "$KV" == "None" ]] && KV=""
 kv_has() { [[ -n "$KV" ]] && az keyvault secret show --vault-name "$KV" -n "$1" --query id -o tsv >/dev/null 2>&1; }
@@ -296,13 +333,16 @@ declare -A VARS=(
   [AZURE_SUBSCRIPTION_ID]="$SUB_ID" [AZURE_RESOURCE_GROUP]="$RG"
   [GHCR_PULL_USERNAME]="$GHCR_USER"
 )
+for k in "${!S[@]}"; do [[ -n "${S[$k]}" ]] && VARS[$k]="${S[$k]}"; done
 if [[ $GH_OK == 1 ]]; then
   gh api -X PUT "repos/${REPO}/environments/${ENV_NAME}" >/dev/null
-  for k in "${!VARS[@]}"; do gh variable set "$k" --env "$ENV_NAME" --repo "$REPO" --body "${VARS[$k]}" >/dev/null; done
-  info "Variables set in GitHub."
+  for k in "${!VARS[@]}"; do
+    [[ -n "${VARS[$k]}" ]] && printf '%s' "${VARS[$k]}" | gh variable set "$k" --env "$ENV_NAME" --repo "$REPO" >/dev/null
+  done
+  info "${#VARS[@]} variables set in GitHub. Change installation settings later with scripts/set-settings.sh."
 else
   info "Set these variables in GitHub → Settings → Environments → $ENV_NAME:"
-  for k in "${!VARS[@]}"; do printf '      %-24s %s\n' "$k" "${VARS[$k]}"; done
+  for k in "${!VARS[@]}"; do [[ -n "${VARS[$k]}" ]] && printf '      %-28s %s\n' "$k" "${VARS[$k]}"; done
 fi
 
 # ----------------------------------------------------------------------------- summary

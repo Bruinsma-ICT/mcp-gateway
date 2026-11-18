@@ -33,8 +33,8 @@ param appSettings object = {}
 @secure()
 param gatewayConfigYaml string = ''
 
-@description('Object IDs (users/groups) allowed to manage secrets in Key Vault.')
-param keyVaultAdminObjectIds array = []
+@description('Object IDs (users/groups) allowed to manage secrets in Key Vault, comma-separated.')
+param keyVaultAdminObjectIds string = ''
 
 param logLevel string = 'INFO'
 
@@ -61,7 +61,9 @@ var reservedEnv = [
   'SESSION_SECRET'
   'MCPGW_CONFIG_YAML'
 ]
-var customEnv = [for s in items(appSettings): { name: s.key, value: string(s.value) }]
+// Empty settings are left out, so the app falls back to the defaults in config/config.yaml.
+var customEnv = filter(map(items(appSettings), s => { name: s.key, value: string(s.value) }), e => !empty(e.value))
+var kvAdminIds = filter(map(split(keyVaultAdminObjectIds, ','), id => trim(id)), id => !empty(id))
 
 // Built-in roles
 var kvSecretsUser = '4633458b-17de-408a-b874-0445c86b69e6'
@@ -107,7 +109,7 @@ resource kvAppAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
-resource kvAdmins 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for oid in keyVaultAdminObjectIds: {
+resource kvAdmins 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for oid in kvAdminIds: {
   name: guid(kv.id, oid, kvSecretsOfficer)
   scope: kv
   properties: {

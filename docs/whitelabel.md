@@ -2,17 +2,29 @@
 
 The gateway contains no organization-specific data. Each organization, or an MSP on behalf of a customer, deploys its own instance in its **own** Azure and Entra tenant. You configure the name, logo, colors, services, resource names and domain. You do not change the code.
 
+**Product and installation are separate.** The repository holds only the product. Everything that belongs to one installation (Entra IDs, MCP addresses, branding, report texts, resource names) lives in the **GitHub variables of the environment** (*Settings → Environments → staging/production → Variables*). The `infra/*.bicepparam` files only read those values. So you can share the repository as it is, and every installation keeps its own settings when it takes in updates.
+
+You keep an installation's settings in a file outside the repository (`KEY=value` lines; start from [`infra/settings.example.env`](../infra/settings.example.env)) and upload it with:
+
+```bash
+./scripts/set-settings.sh staging <owner>/<repo> ~/mcp-gateway-staging.env
+```
+
+The first setup can take the same file: `SETTINGS_FILE=~/mcp-gateway-staging.env ./scripts/bootstrap-azure.sh staging …`. You can also change a single value in GitHub itself. The next deployment uses the new values.
+
 ## What you can configure per organization
 
 | What | Where | Example |
 |---|---|---|
-| Name, logo, color, support text, time zone | `appSettings` (`BRAND_*`) in `infra/<environment>.bicepparam` | `BRAND_ORGANIZATION: 'Contoso'` |
-| MCP server addresses | `appSettings` in `infra/<environment>.bicepparam` | `ITGLUE_MCP_URL: 'https://…/mcp'` |
+| Name, logo, colors, fonts, support text, time zone, date format | settings `BRAND_*` | `BRAND_ORGANIZATION=Contoso` |
+| Texts and language of report pages | settings `REPORTS_*` | `REPORTS_LANGUAGE=de` |
+| MCP server addresses | settings `*_MCP_URL` | `ITGLUE_MCP_URL=https://…/mcp` |
 | Services, fields and headers | `config/config.yaml` (or `gatewayConfigYaml`, see below) | an extra service `n-able` |
-| Azure resource names | `namePrefix` in `infra/<environment>.bicepparam` | `'contosogw'` → `contosogw-prd`, `kv-contosogw-prd-…` |
+| Azure resource names | setting `NAME_PREFIX` | `contosogw` → `contosogw-prd`, `kv-contosogw-prd-…` |
 | Resource group | `RESOURCE_GROUP=…` for `scripts/bootstrap-azure.sh` | `rg-contoso-mcp-production` |
-| Tenant, app registration | `entraTenantId`, `entraClientId` in the bicepparam | |
-| Custom domain | `customDomain` in the bicepparam | `mcp.contoso.com` |
+| Tenant, app registration | settings `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` | |
+| Key Vault administrators | setting `KEYVAULT_ADMIN_OBJECT_IDS` | |
+| Custom domain | settings `CUSTOM_DOMAIN`, `CUSTOM_DOMAIN_CERTIFICATE_ID` | `mcp.contoso.com` |
 | Administrator role name, scope | `entra.admin_role`, `entra.required_scope` in `config/config.yaml` | |
 
 ## Branding
@@ -46,9 +58,9 @@ At startup, the gateway validates the values: a color must be a hex code, a URL 
 
 ## Two ways to deploy
 
-**A. Your own copy of the repository (recommended).** Fork or copy this repository to your own GitHub organization and follow [deployment.md](deployment.md). The pipeline builds the image in your own `ghcr.io/<owner>/mcp-gateway`. Your own `config/config.yaml` is then part of the image. You get updates by merging the upstream repository.
+**A. Your own copy of the repository (recommended).** Fork or copy this repository to your own GitHub organization and follow [deployment.md](deployment.md). The pipeline builds the image in your own `ghcr.io/<owner>/mcp-gateway`. Your own `config/config.yaml` is then part of the image. You get updates by merging the upstream repository; your settings stay in your GitHub variables and are not touched.
 
-**B. A shared image with your own configuration.** Use another party's image and supply your own services without building. Set this in the bicepparam:
+**B. A shared image with your own configuration.** Use another party's image and supply your own services without building. Set this in your copy of the bicepparam:
 
 ```bicep
 param imageRepository = 'ghcr.io/<vendor>/mcp-gateway'

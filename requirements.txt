@@ -1,10 +1,10 @@
-starlette==1.7.0
-uvicorn[standard]==0.54.0
-httpx==0.28.1
-PyJWT[crypto]==2.15.0
-cryptography==50.0.1
-PyYAML==6.0.3
+starlette==1.10.0
+uvicorn[standard]==0.55.0
+httpx==0.29.0
+PyJWT[crypto]==2.15.1
+cryptography==50.0.2
+PyYAML==6.0.4
 Jinja2==3.1.6
 itsdangerous==2.2.0
-python-multipart==0.0.32
+python-multipart==0.0.34
 tzdata
